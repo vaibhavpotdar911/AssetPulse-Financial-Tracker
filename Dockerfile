@@ -1,5 +1,5 @@
 # Multi-stage Dockerfile for AssetPulse
-# Optimized for lightweight production deployment
+# Optimized standalone production build for lightweight Kubernetes deployment
 
 # 1. Base stage
 FROM node:20-alpine AS base
@@ -20,11 +20,9 @@ COPY . .
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 
-# Generate Prisma Client and build Next.js
-RUN npx prisma generate
 RUN npm run build
 
-# 4. Production Runner stage
+# 4. Production Runner stage (standalone output — no devDependencies)
 FROM base AS runner
 WORKDIR /app
 
@@ -37,20 +35,13 @@ ENV HOSTNAME="0.0.0.0"
 RUN addgroup --system --gid 1001 nodejs && \
     adduser --system --uid 1001 nextjs
 
-# Copy essential files
+# Copy standalone server and static assets
 COPY --from=builder /app/public ./public
-COPY --from=builder /app/package.json ./package.json
-COPY --from=builder /app/node_modules ./node_modules
-COPY --from=builder /app/.next ./.next
-COPY --from=builder /app/prisma ./prisma
-COPY --from=builder /app/scripts ./scripts
-
-# Ensure nextjs user owns app directory and persistent db storage
-RUN chown -R nextjs:nodejs /app
+COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
+COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 
 USER nextjs
 
 EXPOSE 3000
 
-# Prepare database schema on startup and launch Next.js server
-CMD ["sh", "-c", "node scripts/db-prep.js --push && npm start"]
+CMD ["node", "server.js"]
