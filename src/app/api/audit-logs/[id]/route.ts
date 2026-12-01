@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/db';
+import { supabase } from '@/lib/db';
 import { getSessionFromRequest } from '@/lib/auth';
 import { safeDeserializeJson } from '@/lib/audit';
 
@@ -37,12 +37,12 @@ export async function GET(
     }
 
     // Strict multi-tenant scoped retrieval
-    const log = await prisma.auditLog.findFirst({
-      where: {
-        id: logId,
-        userId: sessionUser.id,
-      },
-    });
+    const { data: log } = await supabase
+      .from('audit_logs')
+      .select('*')
+      .eq('id', logId)
+      .eq('userId', sessionUser.id)
+      .maybeSingle();
 
     if (!log) {
       return NextResponse.json(

@@ -1,5 +1,6 @@
+import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/db';
+import { supabase } from '@/lib/db';
 import { withAuth } from '@/lib/session';
 import { verifyEmailConnection, sendMaturityEmail } from '@/lib/email';
 import { verifyTelegramCredentials, sendTelegramMaturityAlert } from '@/lib/telegram';
@@ -13,17 +14,24 @@ export const dynamic = 'force-dynamic';
  */
 export const GET = withAuth(async (request: NextRequest, { user }) => {
   try {
-    let settings = await prisma.userSettings.findUnique({
-      where: { userId: user.id },
-    });
+    let { data: settings } = await supabase
+      .from('user_settings')
+      .select('*')
+      .eq('userId', user.id)
+      .maybeSingle();
 
     if (!settings) {
-      settings = await prisma.userSettings.create({
-        data: {
+      const { data: created, error: createErr } = await supabase
+        .from('user_settings')
+        .insert({
+          id: crypto.randomUUID(),
           userId: user.id,
           emailTo: user.email,
-        },
-      });
+        })
+        .select('*')
+        .single();
+      if (createErr) throw new Error(createErr.message);
+      settings = created;
     }
 
     return NextResponse.json({
@@ -52,9 +60,11 @@ export const PUT = withAuth(async (request: NextRequest, { user }) => {
   try {
     const body = await request.json();
 
-    const existing = await prisma.userSettings.findUnique({
-      where: { userId: user.id },
-    });
+    const { data: existing } = await supabase
+      .from('user_settings')
+      .select('*')
+      .eq('userId', user.id)
+      .maybeSingle();
 
     const isResend = body.emailProvider === 'resend';
     const updateData: any = {
@@ -84,16 +94,31 @@ export const PUT = withAuth(async (request: NextRequest, { user }) => {
       updateData.telegramBotToken = body.telegramBotToken.trim();
     }
 
-    const updated = await prisma.userSettings.upsert({
-      where: { userId: user.id },
-      create: {
-        userId: user.id,
-        ...updateData,
-        smtpPassword: body.smtpPassword && body.smtpPassword !== '••••••••' ? body.smtpPassword : null,
-        telegramBotToken: body.telegramBotToken && body.telegramBotToken !== '••••••••' ? body.telegramBotToken.trim() : null,
-      },
-      update: updateData,
-    });
+    let updated: any;
+    if (existing) {
+      const { data, error: updErr } = await supabase
+        .from('user_settings')
+        .update({ ...updateData, updatedAt: new Date().toISOString() })
+        .eq('userId', user.id)
+        .select('*')
+        .single();
+      if (updErr) throw new Error(updErr.message);
+      updated = data;
+    } else {
+      const { data, error: insErr } = await supabase
+        .from('user_settings')
+        .insert({
+          id: crypto.randomUUID(),
+          userId: user.id,
+          ...updateData,
+          smtpPassword: body.smtpPassword && body.smtpPassword !== '••••••••' ? body.smtpPassword : null,
+          telegramBotToken: body.telegramBotToken && body.telegramBotToken !== '••••••••' ? body.telegramBotToken.trim() : null,
+        })
+        .select('*')
+        .single();
+      if (insErr) throw new Error(insErr.message);
+      updated = data;
+    }
 
     return NextResponse.json({
       success: true,
@@ -122,9 +147,11 @@ export const POST = withAuth(async (request: NextRequest, { user }) => {
     const body = await request.json();
     const action = body.action;
 
-    const existingSettings = await prisma.userSettings.findUnique({
-      where: { userId: user.id },
-    });
+    const { data: existingSettings } = await supabase
+      .from('user_settings')
+      .select('*')
+      .eq('userId', user.id)
+      .maybeSingle();
 
     if (action === 'test-email') {
       const isResend = body.emailProvider === 'resend' || existingSettings?.emailProvider === 'resend';

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/db';
+import { supabase } from '@/lib/db';
 import { withAuth, stripTenantFields } from '@/lib/session';
 import { calculateFixedDeposit, roundCurrency, CompoundingFrequency } from '@/lib/financial';
 import { recordAuditLog, DispositionType, AuditAction } from '@/lib/audit';
@@ -77,12 +77,12 @@ export const POST = withAuth(async (request: NextRequest, { user }, routeParams)
       return NextResponse.json({ error: 'Deposit not found' }, { status: 404 });
     }
 
-    const existing = await prisma.fixedDeposit.findFirst({
-      where: {
-        id,
-        userId: user.id,
-      },
-    });
+    const { data: existing } = await supabase
+      .from('fixed_deposits')
+      .select('*')
+      .eq('id', id)
+      .eq('userId', user.id)
+      .maybeSingle();
 
     if (!existing) {
       return NextResponse.json({ error: 'Deposit not found' }, { status: 404 });
@@ -133,12 +133,19 @@ export const POST = withAuth(async (request: NextRequest, { user }, routeParams)
     const effectiveAction: AuditAction = isPremature ? 'LIQUIDATED' : action;
     const newStatus = effectiveAction === 'LIQUIDATED' ? 'LIQUIDATED' : 'CLOSED';
 
-    const updatedDeposit = await prisma.fixedDeposit.update({
-      where: { id: existing.id },
-      data: {
+    const { data: updatedDeposit, error: updErr } = await supabase
+      .from('fixed_deposits')
+      .update({
         status: newStatus,
-      },
-    });
+        updatedAt: new Date().toISOString(),
+      })
+      .eq('id', existing.id)
+      .select('*')
+      .single();
+
+    if (updErr || !updatedDeposit) {
+      throw new Error(updErr?.message || 'Failed to close deposit');
+    }
 
     const snapshot = {
       action: effectiveAction,

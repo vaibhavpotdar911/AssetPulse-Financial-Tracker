@@ -1,5 +1,6 @@
+import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/db';
+import { supabase } from '@/lib/db';
 import { withAuth } from '@/lib/session';
 import { calculateNextSipDate, calculateRecurringDeposit, SipFrequency } from '@/lib/financial';
 
@@ -27,9 +28,12 @@ export const POST = withAuth(async (request: NextRequest, { user }, routeParams)
       return NextResponse.json({ success: false, error: 'SIP/RD ID required' }, { status: 400 });
     }
 
-    const existing = await prisma.sipSchedule.findFirst({
-      where: { id, userId: user.id },
-    });
+    const { data: existing } = await supabase
+      .from('sip_schedules')
+      .select('*')
+      .eq('id', id)
+      .eq('userId', user.id)
+      .maybeSingle();
 
     if (!existing) {
       return NextResponse.json({ success: false, error: 'SIP/RD schedule not found' }, { status: 404 });
@@ -90,44 +94,52 @@ export const POST = withAuth(async (request: NextRequest, { user }, routeParams)
 
     const renewalNotes = body.notes?.trim() || `Renewed from RD/SIP schedule #${existing.id} with account/folio #${existing.folioNumber || 'N/A'}`;
 
-    const result = await prisma.$transaction(async (tx) => {
-      // 1. Mark previous schedule as COMPLETED
-      const updatedOld = await tx.sipSchedule.update({
-        where: { id: existing.id },
-        data: {
-          status: 'COMPLETED',
-        },
-      });
+    // 1. Mark previous schedule as COMPLETED
+    const { data: updatedOld, error: updErr } = await supabase
+      .from('sip_schedules')
+      .update({
+        status: 'COMPLETED',
+        updatedAt: new Date().toISOString(),
+      })
+      .eq('id', existing.id)
+      .select('*')
+      .single();
 
-      // 2. Create the renewed RD/SIP schedule with the identical folio / account number
-      const renewed = await tx.sipSchedule.create({
-        data: {
-          userId: user.id,
-          name: existing.name,
-          assetType: existing.assetType,
-          frequency,
-          installmentAmount,
-          dayOfWeek: dayOfWeek ? parseInt(dayOfWeek, 10) : null,
-          dayOfMonth: dayOfMonth ? parseInt(dayOfMonth, 10) : null,
-          startDate: start,
-          endDate: end,
-          schemeCode: existing.schemeCode,
-          schemeName: existing.schemeName,
-          folioNumber: existing.folioNumber, // Same account number preserved
-          annualRate,
-          tenureMonths,
-          compoundingFrequency,
-          targetMaturityAmount,
-          nextExecutionDate: nextDate,
-          notes: renewalNotes,
-          status: 'ACTIVE',
-          totalInvested: 0,
-          installmentsExecuted: 0,
-        },
-      });
+    if (updErr) throw new Error(updErr.message);
 
-      return { oldSip: updatedOld, renewedSip: renewed };
-    });
+    // 2. Create the renewed RD/SIP schedule with the identical folio / account number
+    const { data: renewed, error: insErr } = await supabase
+      .from('sip_schedules')
+      .insert({
+        id: crypto.randomUUID(),
+        userId: user.id,
+        name: existing.name,
+        assetType: existing.assetType,
+        frequency,
+        installmentAmount,
+        dayOfWeek: dayOfWeek ? parseInt(dayOfWeek, 10) : null,
+        dayOfMonth: dayOfMonth ? parseInt(dayOfMonth, 10) : null,
+        startDate: start.toISOString(),
+        endDate: end ? end.toISOString() : null,
+        schemeCode: existing.schemeCode,
+        schemeName: existing.schemeName,
+        folioNumber: existing.folioNumber, // Same account number preserved
+        annualRate,
+        tenureMonths,
+        compoundingFrequency,
+        targetMaturityAmount,
+        nextExecutionDate: nextDate.toISOString(),
+        notes: renewalNotes,
+        status: 'ACTIVE',
+        totalInvested: 0,
+        installmentsExecuted: 0,
+      })
+      .select('*')
+      .single();
+
+    if (insErr) throw new Error(insErr.message);
+
+    const result = { oldSip: updatedOld, renewedSip: renewed };
 
     return NextResponse.json(
       {

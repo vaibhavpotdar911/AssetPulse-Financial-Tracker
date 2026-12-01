@@ -11,7 +11,8 @@
  * - Multi-channel webhook dispatcher integration
  */
 
-import { prisma } from '@/lib/db';
+import crypto from 'crypto';
+import { supabase } from '@/lib/db';
 import { calculateFixedDeposit, parseDateUTC, CompoundingFrequency } from '@/lib/financial';
 import { dispatchWebhookAlert } from '@/lib/webhook';
 import { sendMaturityEmail } from '@/lib/email';
@@ -147,35 +148,32 @@ export async function scanMaturityAlertsForUser(
   const shouldDispatchWebhooks = options?.dispatchWebhooks !== false;
 
   // 1. Fetch active and matured deposits for this user
-  const deposits = await prisma.fixedDeposit.findMany({
-    where: {
-      userId,
-      status: { in: ['ACTIVE', 'MATURED'] },
-    },
-    include: {
-      user: {
-        select: { id: true, email: true, name: true },
-      },
-    },
-  });
+  const { data: deposits, error: depErr } = await supabase
+    .from('fixed_deposits')
+    .select('*, user:users(id, email, name)')
+    .eq('userId', userId)
+    .in('status', ['ACTIVE', 'MATURED']);
 
-  if (deposits.length === 0) {
+  if (depErr) {
+    throw new Error(depErr.message);
+  }
+
+  if (!deposits || deposits.length === 0) {
     return { userId, notificationsCreated: 0, webhooksDispatched: 0, scanned: 0 };
   }
 
   // 2. Batch-load existing notifications for deduplication
-  const existingNotifications = await prisma.notification.findMany({
-    where: {
-      depositId: { in: deposits.map((d) => d.id) },
-    },
-    select: {
-      depositId: true,
-      type: true,
-    },
-  });
+  const { data: existingNotifications, error: notifErr } = await supabase
+    .from('notifications')
+    .select('depositId, type')
+    .in('depositId', deposits.map((d: any) => d.id));
+
+  if (notifErr) {
+    throw new Error(notifErr.message);
+  }
 
   const existingSet = new Set<string>(
-    existingNotifications.map((n) => `${n.depositId}:${n.type}`)
+    (existingNotifications || []).map((n: any) => `${n.depositId}:${n.type}`)
   );
 
   let notificationsCreated = 0;
@@ -197,10 +195,10 @@ export async function scanMaturityAlertsForUser(
 
     // Transition status to MATURED if active and matured
     if (isMatured && deposit.status === 'ACTIVE') {
-      await prisma.fixedDeposit.update({
-        where: { id: deposit.id },
-        data: { status: 'MATURED' },
-      });
+      await supabase
+        .from('fixed_deposits')
+        .update({ status: 'MATURED', updatedAt: new Date().toISOString() })
+        .eq('id', deposit.id);
     }
 
     // 4. Classify proximity threshold
@@ -227,17 +225,17 @@ export async function scanMaturityAlertsForUser(
 
     // 7. Insert Notification Record
     try {
-      await prisma.notification.create({
-        data: {
-          userId: deposit.userId,
-          depositId: deposit.id,
-          type: classification.type,
-          severity: classification.severity,
-          title: content.title,
-          message: content.message,
-          isRead: false,
-        },
+      const { error: insertErr } = await supabase.from('notifications').insert({
+        id: crypto.randomUUID(),
+        userId: deposit.userId,
+        depositId: deposit.id,
+        type: classification.type,
+        severity: classification.severity,
+        title: content.title,
+        message: content.message,
+        isRead: false,
       });
+      if (insertErr) throw insertErr;
 
       existingSet.add(deduplicationKey);
       notificationsCreated += 1;
@@ -266,9 +264,11 @@ export async function scanMaturityAlertsForUser(
 
     // 9. Dispatch User-Configured Email & Telegram Alerts (Non-blocking)
     try {
-      const userSettings = await prisma.userSettings.findUnique({
-        where: { userId: deposit.userId },
-      });
+      const { data: userSettings } = await supabase
+        .from('user_settings')
+        .select('*')
+        .eq('userId', deposit.userId)
+        .maybeSingle();
 
       if (userSettings) {
         const shouldSendForThreshold =
@@ -365,15 +365,17 @@ export async function scanAllMaturityAlerts(
   options?: ScanOptions
 ): Promise<ScanResult[]> {
   // Query all distinct user IDs with active deposits
-  const activeTenants = await prisma.fixedDeposit.findMany({
-    where: {
-      status: { in: ['ACTIVE', 'MATURED'] },
-    },
-    select: {
-      userId: true,
-    },
-    distinct: ['userId'],
-  });
+  const { data: activeRows, error: activeErr } = await supabase
+    .from('fixed_deposits')
+    .select('userId')
+    .in('status', ['ACTIVE', 'MATURED']);
+
+  if (activeErr) {
+    throw new Error(activeErr.message);
+  }
+
+  const distinctUserIds = Array.from(new Set((activeRows || []).map((r: any) => r.userId)));
+  const activeTenants = distinctUserIds.map((userId) => ({ userId }));
 
   const results: ScanResult[] = [];
 

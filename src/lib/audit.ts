@@ -11,8 +11,8 @@
  * - Reusable scoped query and count helpers for API routes and UI views
  */
 
-import { Prisma, PrismaClient } from '@prisma/client';
-import { prisma } from '@/lib/db';
+import crypto from 'crypto';
+import { supabase } from '@/lib/db';
 
 // ============================================================================
 // 1. Types & Enums
@@ -89,13 +89,13 @@ export interface RecordAuditLogParams {
   snapshotData?: Record<string, any> | string;
 
   // Execution controls
-  tx?: Prisma.TransactionClient | PrismaClient;
+  tx?: unknown;
   throwOnError?: boolean;
 }
 
 export interface RecordAuditLogOptions {
-  prismaClient?: Prisma.TransactionClient | PrismaClient;
-  tx?: Prisma.TransactionClient | PrismaClient;
+  prismaClient?: unknown;
+  tx?: unknown;
   throwOnError?: boolean;
 }
 
@@ -387,10 +387,10 @@ export async function recordAuditLog(
     const snapshotObject = buildSnapshotObject(params);
     const serializedSnapshot = safeSerializeJson(snapshotObject);
 
-    const client = (activeTx || prisma) as PrismaClient;
-
-    const auditEntry = await client.auditLog.create({
-      data: {
+    const { data: auditEntry, error } = await supabase
+      .from('audit_logs')
+      .insert({
+        id: crypto.randomUUID(),
         userId,
         depositId,
         action,
@@ -403,8 +403,13 @@ export async function recordAuditLog(
         destinationAccount,
         notes,
         snapshotData: serializedSnapshot,
-      },
-    });
+      })
+      .select()
+      .single();
+
+    if (error) {
+      throw new Error(error.message);
+    }
 
     return auditEntry;
   } catch (error: any) {
@@ -423,110 +428,83 @@ export async function recordAuditLog(
 /**
  * Builds multi-tenant Prisma where filter object for audit logs.
  */
-export function buildAuditLogWhereInput(
-  userId: string,
-  filters: AuditLogFilterOptions = {}
-): Prisma.AuditLogWhereInput {
-  const where: Prisma.AuditLogWhereInput = {
-    userId, // Strict multi-tenant isolation
-  };
+function applyAuditFilters(query: any, userId: string, filters: AuditLogFilterOptions = {}) {
+  let q = query.eq('userId', userId);
 
-  // 1. Action filtering (supporting aliases and uppercase)
   if (filters.action && filters.action.toUpperCase() !== 'ALL') {
     const rawAction = filters.action.trim().toUpperCase();
     if (['CREATE', 'CREATED'].includes(rawAction)) {
-      where.action = { in: ['CREATE', 'CREATED'] };
+      q = q.in('action', ['CREATE', 'CREATED']);
     } else if (['UPDATE', 'UPDATED'].includes(rawAction)) {
-      where.action = { in: ['UPDATE', 'UPDATED'] };
+      q = q.in('action', ['UPDATE', 'UPDATED']);
     } else if (['CLOSE', 'CLOSED'].includes(rawAction)) {
-      where.action = { in: ['CLOSE', 'CLOSED'] };
+      q = q.in('action', ['CLOSE', 'CLOSED']);
     } else if (['LIQUIDATE', 'LIQUIDATED'].includes(rawAction)) {
-      where.action = { in: ['LIQUIDATE', 'LIQUIDATED'] };
+      q = q.in('action', ['LIQUIDATE', 'LIQUIDATED']);
     } else if (['DELETE', 'DELETED'].includes(rawAction)) {
-      where.action = { in: ['DELETE', 'DELETED'] };
+      q = q.in('action', ['DELETE', 'DELETED']);
     } else if (['ROLLBACK', 'ROLLED_BACK', 'REOPEN', 'REOPENED'].includes(rawAction)) {
-      where.action = { in: ['ROLLBACK', 'ROLLED_BACK', 'REOPEN', 'REOPENED'] };
+      q = q.in('action', ['ROLLBACK', 'ROLLED_BACK', 'REOPEN', 'REOPENED']);
     } else if (['REINVEST', 'REINVESTED'].includes(rawAction)) {
-      where.OR = [
-        { action: { in: ['REINVEST', 'REINVESTED'] } },
-        { dispositionType: 'MATURED_REINVESTED' },
-      ];
+      q = q.or('action.in.(REINVEST,REINVESTED),dispositionType.eq.MATURED_REINVESTED');
     } else {
-      where.action = rawAction;
+      q = q.eq('action', rawAction);
     }
   }
 
-  // 2. Deposit / Entity filtering
   const targetEntityId = filters.entityId || filters.depositId;
   if (targetEntityId) {
-    where.depositId = targetEntityId;
+    q = q.eq('depositId', targetEntityId);
   }
 
-  // 3. Bank name filtering
-  // NOTE: Do NOT use `mode: 'insensitive'` to maintain SQLite & MySQL parity
   if (filters.bankName && filters.bankName.trim()) {
-    where.bankName = {
-      contains: filters.bankName.trim(),
-    };
+    q = q.ilike('bankName', `%${filters.bankName.trim()}%`);
   }
 
-  // 4. Date range filtering
   const rawStart = filters.startDate || filters.fromDate;
-  const rawEnd = filters.endDate || filters.toDate;
-
-  if (rawStart || rawEnd) {
-    const createdAtFilter: Prisma.DateTimeFilter = {};
-
-    if (rawStart) {
-      const startDateObj = new Date(rawStart);
-      if (!isNaN(startDateObj.getTime())) {
-        // If string length <= 10 (e.g. YYYY-MM-DD), force start of UTC day
-        if (typeof rawStart === 'string' && rawStart.length <= 10) {
-          startDateObj.setUTCHours(0, 0, 0, 0);
-        }
-        createdAtFilter.gte = startDateObj;
+  if (rawStart) {
+    const startDateObj = new Date(rawStart);
+    if (!isNaN(startDateObj.getTime())) {
+      if (typeof rawStart === 'string' && rawStart.length <= 10) {
+        startDateObj.setUTCHours(0, 0, 0, 0);
       }
-    }
-
-    if (rawEnd) {
-      const endDateObj = new Date(rawEnd);
-      if (!isNaN(endDateObj.getTime())) {
-        // If string length <= 10 (e.g. YYYY-MM-DD), force end of UTC day
-        if (typeof rawEnd === 'string' && rawEnd.length <= 10) {
-          endDateObj.setUTCHours(23, 59, 59, 999);
-        }
-        createdAtFilter.lte = endDateObj;
-      }
-    }
-
-    if (Object.keys(createdAtFilter).length > 0) {
-      where.createdAt = createdAtFilter;
+      q = q.gte('createdAt', startDateObj.toISOString());
     }
   }
 
-  return where;
+  const rawEnd = filters.endDate || filters.toDate;
+  if (rawEnd) {
+    const endDateObj = new Date(rawEnd);
+    if (!isNaN(endDateObj.getTime())) {
+      if (typeof rawEnd === 'string' && rawEnd.length <= 10) {
+        endDateObj.setUTCHours(23, 59, 59, 999);
+      }
+      q = q.lte('createdAt', endDateObj.toISOString());
+    }
+  }
+
+  return q;
 }
 
-/**
- * Retrieves audit logs for an authenticated user with filtering, pagination, and descending order.
- */
 export async function queryAuditLogsForUser(
   userId: string,
   filters: AuditLogFilterOptions = {}
 ) {
-  const where = buildAuditLogWhereInput(userId, filters);
   const limit = Math.min(100, Math.max(1, Number(filters.limit || 50)));
   const page = Math.max(1, Number(filters.page || 1));
   const skip = filters.skip !== undefined ? Number(filters.skip) : (page - 1) * limit;
 
-  return prisma.auditLog.findMany({
-    where,
-    orderBy: {
-      createdAt: 'desc',
-    },
-    take: limit,
-    skip,
-  });
+  const q = applyAuditFilters(
+    supabase.from('audit_logs').select('*'),
+    userId,
+    filters
+  )
+    .order('createdAt', { ascending: false })
+    .range(skip, skip + limit - 1);
+
+  const { data, error } = await q;
+  if (error) throw new Error(error.message);
+  return data || [];
 }
 
 /**
@@ -536,17 +514,28 @@ export async function countAuditLogsForUser(
   userId: string,
   filters: AuditLogFilterOptions = {}
 ): Promise<number> {
-  const where = buildAuditLogWhereInput(userId, filters);
-  return prisma.auditLog.count({ where });
+  const q = applyAuditFilters(
+    supabase.from('audit_logs').select('id', { count: 'exact', head: true }),
+    userId,
+    filters
+  );
+
+  const { count, error } = await q;
+  if (error) throw new Error(error.message);
+  return count ?? 0;
 }
 
 /**
  * Compatibility query helper accepting { userId, bankName, action, startDate, endDate, depositId }
  */
 export async function queryAuditLogs(filters: AuditLogFilterOptions & { userId: string }) {
-  const where = buildAuditLogWhereInput(filters.userId, filters);
-  return prisma.auditLog.findMany({
-    where,
-    orderBy: { createdAt: 'desc' },
-  });
+  const q = applyAuditFilters(
+    supabase.from('audit_logs').select('*'),
+    filters.userId,
+    filters
+  ).order('createdAt', { ascending: false });
+
+  const { data, error } = await q;
+  if (error) throw new Error(error.message);
+  return data || [];
 }

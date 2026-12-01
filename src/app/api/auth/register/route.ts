@@ -1,5 +1,6 @@
+import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma, getDatabaseType, getSafeDatabaseHost } from '@/lib/db';
+import { supabase, getDatabaseType, getSafeDatabaseHost } from '@/lib/db';
 import {
   hashPassword,
   createSessionToken,
@@ -45,20 +46,15 @@ export async function POST(request: NextRequest) {
     const normalizedEmail = email.trim().toLowerCase();
     const normalizedName = typeof name === 'string' && name.trim() ? name.trim() : null;
 
-    // 3. Check for existing user (with retry on transient connection initialization)
-    let existingUser;
-    try {
-      existingUser = await prisma.user.findUnique({
-        where: { email: normalizedEmail },
-      });
-    } catch (dbErr: any) {
-      console.warn(
-        `[API /api/auth/register] Initial DB lookup failed (${dbErr?.name || 'Error'}: ${dbErr?.message || 'unknown'}). Retrying once in 500ms...`
-      );
-      await new Promise((resolve) => setTimeout(resolve, 500));
-      existingUser = await prisma.user.findUnique({
-        where: { email: normalizedEmail },
-      });
+    // 3. Check for existing user
+    const { data: existingUser, error: lookupErr } = await supabase
+      .from('users')
+      .select('id')
+      .eq('email', normalizedEmail)
+      .maybeSingle();
+
+    if (lookupErr) {
+      throw new Error(lookupErr.message);
     }
 
     if (existingUser) {
@@ -71,20 +67,21 @@ export async function POST(request: NextRequest) {
     // 4. Hash password
     const hashedPassword = await hashPassword(password);
 
-    // 5. Create user in database (Prisma model field is `password`)
-    const newUser = await prisma.user.create({
-      data: {
+    // 5. Create user in database
+    const { data: newUser, error: createErr } = await supabase
+      .from('users')
+      .insert({
+        id: crypto.randomUUID(),
         email: normalizedEmail,
         password: hashedPassword,
         name: normalizedName,
-      },
-      select: {
-        id: true,
-        email: true,
-        name: true,
-        createdAt: true,
-      },
-    });
+      })
+      .select('id, email, name, createdAt')
+      .single();
+
+    if (createErr || !newUser) {
+      throw new Error(createErr?.message || 'Failed to create user');
+    }
 
     // 6. Generate session token
     const token = await createSessionToken({

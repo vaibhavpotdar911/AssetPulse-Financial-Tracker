@@ -13,7 +13,7 @@ export async function GET() {
     success: true,
     connected: health.connected,
     provider: health.provider,
-    dialectLabel: health.provider === 'mysql' ? 'MySQL' : 'SQLite (fintrack.db)',
+    dialectLabel: health.provider === 'supabase' ? 'Supabase (PostgreSQL)' : 'Supabase (PostgreSQL)',
     target: hostInfo,
     error: health.error || null,
   });

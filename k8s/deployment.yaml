@@ -10,11 +10,9 @@ metadata:
   namespace: assetpulse
 type: Opaque
 stringData:
-  # Replace with your MySQL credentials.
-  # IMPORTANT: If your password contains special characters like '@', '#', ':', or '/',
-  # they MUST be URL-encoded (e.g. '@' -> '%40', '#' -> '%23', '!' -> '%21').
-  # AssetPulse automatically tunes connect_timeout=30 & pool_timeout=30 if not provided.
-  DATABASE_URL: "mysql://username:password@mysql-host-or-ip:3306/fintrack"
+  # Supabase credentials (replaces MySQL DATABASE_URL)
+  SUPABASE_URL: "https://your-project-ref.supabase.co"
+  SUPABASE_SERVICE_ROLE_KEY: "your-supabase-service-role-key"
   # Generate a 32+ character random string (e.g., openssl rand -hex 32)
   JWT_SECRET: "replace-with-a-very-secure-32-char-random-jwt-secret-key"
   NEXTAUTH_SECRET: "replace-with-a-very-secure-32-char-random-jwt-secret-key"

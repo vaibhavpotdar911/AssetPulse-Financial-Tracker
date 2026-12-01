@@ -1,5 +1,6 @@
+import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/db';
+import { supabase } from '@/lib/db';
 import { withAuth, stripTenantFields } from '@/lib/session';
 import { calculateFixedDeposit, parseDateUTC, CompoundingFrequency } from '@/lib/financial';
 import { recordAuditLog } from '@/lib/audit';
@@ -93,12 +94,25 @@ export const GET = withAuth(async (request: NextRequest, { user }) => {
       orderBy = { createdAt: sortOrder };
     }
 
-    const rawDeposits = await prisma.fixedDeposit.findMany({
-      where: whereClause,
-      orderBy,
-    });
+    const orderField = Object.keys(orderBy)[0] || 'maturityDate';
+    const orderAsc = orderBy[orderField] === 'asc';
 
-    const enrichedDeposits = rawDeposits.map(enrichDeposit);
+    let query = supabase
+      .from('fixed_deposits')
+      .select('*')
+      .eq('userId', user.id);
+
+    if (whereClause.status) {
+      query = query.eq('status', whereClause.status);
+    }
+    if (whereClause.bankName?.contains) {
+      query = query.ilike('bankName', `%${whereClause.bankName.contains}%`);
+    }
+
+    const { data: rawDeposits, error: depErr } = await query.order(orderField, { ascending: orderAsc });
+    if (depErr) throw new Error(depErr.message);
+
+    const enrichedDeposits = (rawDeposits || []).map(enrichDeposit);
 
     return NextResponse.json(enrichedDeposits, { status: 200 });
   } catch (error: any) {
@@ -199,23 +213,30 @@ export const POST = withAuth(async (request: NextRequest, { user }) => {
     });
 
     // Create record in database
-    const deposit = await prisma.fixedDeposit.create({
-      data: {
+    const { data: deposit, error: createErr } = await supabase
+      .from('fixed_deposits')
+      .insert({
+        id: crypto.randomUUID(),
         userId: user.id,
         bankName,
         accountNumber,
         principalAmount: principal,
         annualRate,
         compoundingFrequency,
-        startDate,
-        maturityDate,
+        startDate: startDate.toISOString(),
+        maturityDate: maturityDate.toISOString(),
         maturityAmount: metrics.maturityAmount,
         totalInterestEarned: metrics.totalInterestEarned,
         status: metrics.isMatured ? 'MATURED' : 'ACTIVE',
         isAutoRenew,
         notes,
-      },
-    });
+      })
+      .select('*')
+      .single();
+
+    if (createErr || !deposit) {
+      throw new Error(createErr?.message || 'Failed to create deposit');
+    }
 
     // Trigger CREATED audit log
     await recordAuditLog({
