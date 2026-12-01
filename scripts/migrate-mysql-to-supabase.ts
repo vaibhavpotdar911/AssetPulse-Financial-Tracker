@@ -65,7 +65,6 @@ async function main() {
   }
 
   // Dynamically import mysql2 so it is not a required runtime dependency of the app
-  // @ts-expect-error mysql2 is only required when running this one-time migration script
   const mysql = await import('mysql2/promise');
   const conn = await mysql.createConnection(sourceUrl);
   const supabase = createClient(supabaseUrl, supabaseKey, {
