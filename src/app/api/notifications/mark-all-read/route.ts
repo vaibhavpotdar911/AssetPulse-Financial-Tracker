@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/db';
+import { supabase } from '@/lib/db';
 import { withAuth } from '@/lib/session';
 
 export const dynamic = 'force-dynamic';
@@ -12,16 +12,18 @@ export const dynamic = 'force-dynamic';
  */
 export const POST = withAuth(async (request: NextRequest, { user }) => {
   try {
-    const result = await prisma.notification.updateMany({
-      where: {
-        userId: user.id,
-        isRead: false,
-      },
-      data: {
+    const { data, error } = await supabase
+      .from('notifications')
+      .update({
         isRead: true,
-        readAt: new Date(),
-      },
-    });
+        readAt: new Date().toISOString(),
+      })
+      .eq('userId', user.id)
+      .eq('isRead', false)
+      .select('id');
+
+    if (error) throw new Error(error.message);
+    const result = { count: data?.length ?? 0 };
 
     return NextResponse.json(
       {

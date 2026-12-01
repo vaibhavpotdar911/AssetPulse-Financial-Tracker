@@ -1,5 +1,6 @@
+import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/db';
+import { supabase } from '@/lib/db';
 import { withAuth } from '@/lib/session';
 import { calculateNextSipDate, calculateRecurringDeposit, SipFrequency } from '@/lib/financial';
 
@@ -12,16 +13,22 @@ export const dynamic = 'force-dynamic';
  */
 export const GET = withAuth(async (request: NextRequest, { user }) => {
   try {
-    const sips = await prisma.sipSchedule.findMany({
-      where: { userId: user.id },
-      include: {
-        executions: {
-          orderBy: { executionDate: 'desc' },
-          take: 5,
-        },
-      },
-      orderBy: { nextExecutionDate: 'asc' },
-    });
+    const { data: rawSips, error: sipErr } = await supabase
+      .from('sip_schedules')
+      .select('*, executions:sip_executions(*)')
+      .eq('userId', user.id)
+      .order('nextExecutionDate', { ascending: true });
+
+    if (sipErr) throw new Error(sipErr.message);
+
+    const sips = (rawSips || []).map((sip: any) => ({
+      ...sip,
+      executions: Array.isArray(sip.executions)
+        ? [...sip.executions]
+            .sort((a: any, b: any) => new Date(b.executionDate).getTime() - new Date(a.executionDate).getTime())
+            .slice(0, 5)
+        : [],
+    }));
 
     // Compute total monthly SIP commitment
     let totalMonthlyCommitment = 0;
@@ -121,8 +128,10 @@ export const POST = withAuth(async (request: NextRequest, { user }) => {
       targetMaturityAmount = rdCalc.maturityAmount;
     }
 
-    const sip = await prisma.sipSchedule.create({
-      data: {
+    const { data: sip, error: createErr } = await supabase
+      .from('sip_schedules')
+      .insert({
+        id: crypto.randomUUID(),
         userId: user.id,
         name: name.trim(),
         assetType,
@@ -130,8 +139,8 @@ export const POST = withAuth(async (request: NextRequest, { user }) => {
         installmentAmount: amountNum,
         dayOfWeek: dayOfWeek ? parseInt(dayOfWeek, 10) : null,
         dayOfMonth: dayOfMonth ? parseInt(dayOfMonth, 10) : null,
-        startDate: start,
-        endDate: end,
+        startDate: start.toISOString(),
+        endDate: end ? end.toISOString() : null,
         schemeCode: schemeCode?.trim() || null,
         schemeName: schemeName?.trim() || null,
         folioNumber: folioNumber?.trim() || null,
@@ -139,11 +148,14 @@ export const POST = withAuth(async (request: NextRequest, { user }) => {
         tenureMonths: monthsNum,
         compoundingFrequency: compoundingFrequency || null,
         targetMaturityAmount,
-        nextExecutionDate: nextDate,
+        nextExecutionDate: nextDate.toISOString(),
         notes: notes?.trim() || null,
         status: 'ACTIVE',
-      },
-    });
+      })
+      .select('*')
+      .single();
+
+    if (createErr) throw new Error(createErr.message);
 
     return NextResponse.json({ success: true, sip }, { status: 201 });
   } catch (err: any) {

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/db';
+import { supabase } from '@/lib/db';
 import { withAuth, stripTenantFields } from '@/lib/session';
 import { calculateFixedDeposit, CompoundingFrequency } from '@/lib/financial';
 import { recordAuditLog } from '@/lib/audit';
@@ -54,12 +54,12 @@ export const POST = withAuth(async (request: NextRequest, { user }, routeParams)
     }
 
     // 1. Strict multi-tenant verification
-    const existing = await prisma.fixedDeposit.findFirst({
-      where: {
-        id,
-        userId: user.id,
-      },
-    });
+    const { data: existing } = await supabase
+      .from('fixed_deposits')
+      .select('*')
+      .eq('id', id)
+      .eq('userId', user.id)
+      .maybeSingle();
 
     if (!existing) {
       return NextResponse.json({ error: 'Deposit not found' }, { status: 404 });
@@ -110,39 +110,41 @@ export const POST = withAuth(async (request: NextRequest, { user }, routeParams)
       : `Rolled back deposit from ${existing.status} to ${targetStatus}.`;
 
     // 5. Update deposit status and record immutable audit ledger event
-    const updatedDeposit = await prisma.$transaction(async (tx) => {
-      const updated = await tx.fixedDeposit.update({
-        where: { id: existing.id },
-        data: {
-          status: targetStatus,
-        },
-      });
+    const { data: updatedDeposit, error: updErr } = await supabase
+      .from('fixed_deposits')
+      .update({
+        status: targetStatus,
+        updatedAt: new Date().toISOString(),
+      })
+      .eq('id', existing.id)
+      .select('*')
+      .single();
 
-      await recordAuditLog({
-        userId: user.id,
-        depositId: updated.id,
+    if (updErr || !updatedDeposit) {
+      throw new Error(updErr?.message || 'Failed to rollback deposit');
+    }
+
+    await recordAuditLog({
+      userId: user.id,
+      depositId: updatedDeposit.id,
+      action: 'ROLLED_BACK',
+      bankName: updatedDeposit.bankName,
+      accountNumber: updatedDeposit.accountNumber,
+      principalAmount: updatedDeposit.principalAmount,
+      realizedInterest: null,
+      penaltyAmount: null,
+      dispositionType: 'CORRECTION',
+      destinationAccount: null,
+      notes: reason,
+      snapshotData: {
         action: 'ROLLED_BACK',
-        bankName: updated.bankName,
-        accountNumber: updated.accountNumber,
-        principalAmount: updated.principalAmount,
-        realizedInterest: null,
-        penaltyAmount: null,
-        dispositionType: 'CORRECTION',
-        destinationAccount: null,
-        notes: reason,
-        snapshotData: {
-          action: 'ROLLED_BACK',
-          timestamp: new Date().toISOString(),
-          previousStatus: existing.status,
-          newStatus: targetStatus,
-          reason,
-          previousState: existing,
-          newState: updated,
-        },
-        tx,
-      });
-
-      return updated;
+        timestamp: new Date().toISOString(),
+        previousStatus: existing.status,
+        newStatus: targetStatus,
+        reason,
+        previousState: existing,
+        newState: updatedDeposit,
+      },
     });
 
     const enriched = enrichDeposit(updatedDeposit);

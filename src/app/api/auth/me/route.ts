@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma, getDatabaseType, getSafeDatabaseHost } from '@/lib/db';
+import { supabase, getDatabaseType, getSafeDatabaseHost } from '@/lib/db';
 import { getSessionFromRequest, SESSION_COOKIE_NAME } from '@/lib/auth';
 
 export const runtime = 'nodejs';
@@ -17,15 +17,15 @@ export async function GET(request: NextRequest) {
     }
 
     // Verify user record exists in database
-    const user = await prisma.user.findUnique({
-      where: { id: sessionUser.id },
-      select: {
-        id: true,
-        email: true,
-        name: true,
-        createdAt: true,
-      },
-    });
+    const { data: user, error: lookupErr } = await supabase
+      .from('users')
+      .select('id, email, name, createdAt')
+      .eq('id', sessionUser.id)
+      .maybeSingle();
+
+    if (lookupErr) {
+      throw new Error(lookupErr.message);
+    }
 
     if (!user) {
       // Clear invalid/stale session cookie if user was deleted

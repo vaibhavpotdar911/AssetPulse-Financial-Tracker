@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/db';
+import { supabase } from '@/lib/db';
 import { withAuth } from '@/lib/session';
 
 export const dynamic = 'force-dynamic';
@@ -27,24 +27,28 @@ export const PATCH = withAuth(async (request: NextRequest, { user }, routeParams
       return NextResponse.json({ error: 'Notification not found' }, { status: 404 });
     }
 
-    const existing = await prisma.notification.findFirst({
-      where: {
-        id,
-        userId: user.id,
-      },
-    });
+    const { data: existing } = await supabase
+      .from('notifications')
+      .select('id')
+      .eq('id', id)
+      .eq('userId', user.id)
+      .maybeSingle();
 
     if (!existing) {
       return NextResponse.json({ error: 'Notification not found' }, { status: 404 });
     }
 
-    const updated = await prisma.notification.update({
-      where: { id: existing.id },
-      data: {
+    const { data: updated, error: updErr } = await supabase
+      .from('notifications')
+      .update({
         isRead: true,
-        readAt: new Date(),
-      },
-    });
+        readAt: new Date().toISOString(),
+      })
+      .eq('id', existing.id)
+      .select('*')
+      .single();
+
+    if (updErr) throw new Error(updErr.message);
 
     return NextResponse.json(
       {

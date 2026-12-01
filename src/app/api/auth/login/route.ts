@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma, getDatabaseType, getSafeDatabaseHost } from '@/lib/db';
+import { supabase, getDatabaseType, getSafeDatabaseHost } from '@/lib/db';
 import {
   verifyPassword,
   createSessionToken,
@@ -36,21 +36,15 @@ export async function POST(request: NextRequest) {
 
     const normalizedEmail = email.trim().toLowerCase();
 
-    // 1. Find user by email (with 1 immediate retry on connection initialization failure)
-    let user;
-    try {
-      user = await prisma.user.findUnique({
-        where: { email: normalizedEmail },
-      });
-    } catch (dbErr: any) {
-      console.warn(
-        `[API /api/auth/login] Initial DB query failed (${dbErr?.name || 'Error'}: ${dbErr?.message || 'unknown'}). Retrying once in 500ms...`
-      );
-      // Wait 500ms before retrying in case the connection pool or handshake was initializing
-      await new Promise((resolve) => setTimeout(resolve, 500));
-      user = await prisma.user.findUnique({
-        where: { email: normalizedEmail },
-      });
+    // 1. Find user by email
+    const { data: user, error: lookupErr } = await supabase
+      .from('users')
+      .select('*')
+      .eq('email', normalizedEmail)
+      .maybeSingle();
+
+    if (lookupErr) {
+      throw new Error(lookupErr.message);
     }
 
     // 2. Constant-time password verification to prevent timing-based user enumeration

@@ -16,22 +16,20 @@
     "typescript"
   ],
   "scripts": {
-    "dev": "npm run db:push && next dev",
-    "build": "npm run db:push && next build",
+    "dev": "next dev",
+    "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "test": "npm run db:push && vitest run",
+    "test": "vitest run",
     "test:watch": "vitest",
-    "db:prep": "node scripts/db-prep.js",
-    "db:generate": "npx prisma generate",
-    "db:push": "node scripts/db-prep.js --push",
-    "db:seed": "tsx prisma/seed.ts"
+    "db:migrate:supabase": "tsx scripts/migrate-mysql-to-supabase.ts"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
   },
   "dependencies": {
     "@prisma/client": "^5.21.1",
+    "@supabase/supabase-js": "^2.120.0",
     "bcryptjs": "^2.4.3",
     "clsx": "^2.1.1",
     "dotenv": "^16.4.5",
@@ -56,6 +54,7 @@
     "eslint": "^8.57.1",
     "eslint-config-next": "^14.2.15",
     "jsdom": "^25.0.1",
+    "mysql2": "^3.26.0",
     "postcss": "^8.4.47",
     "prisma": "^5.21.1",
     "tailwindcss": "^3.4.14",
