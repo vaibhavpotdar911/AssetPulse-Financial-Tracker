@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/lib/db';
+import { encryptSecret, decryptSecret } from '@/lib/crypto';
 import { withAuth } from '@/lib/session';
 import { verifyEmailConnection, sendMaturityEmail } from '@/lib/email';
 import { verifyTelegramCredentials, sendTelegramMaturityAlert } from '@/lib/telegram';
@@ -88,10 +89,10 @@ export const PUT = withAuth(async (request: NextRequest, { user }) => {
 
     // Only update passwords/tokens if new values were provided (not masked)
     if (body.smtpPassword && body.smtpPassword !== '••••••••') {
-      updateData.smtpPassword = body.smtpPassword;
+      updateData.smtpPassword = encryptSecret(body.smtpPassword);
     }
     if (body.telegramBotToken && body.telegramBotToken !== '••••••••') {
-      updateData.telegramBotToken = body.telegramBotToken.trim();
+      updateData.telegramBotToken = encryptSecret(body.telegramBotToken.trim());
     }
 
     let updated: any;
@@ -111,8 +112,8 @@ export const PUT = withAuth(async (request: NextRequest, { user }) => {
           id: crypto.randomUUID(),
           userId: user.id,
           ...updateData,
-          smtpPassword: body.smtpPassword && body.smtpPassword !== '••••••••' ? body.smtpPassword : null,
-          telegramBotToken: body.telegramBotToken && body.telegramBotToken !== '••••••••' ? body.telegramBotToken.trim() : null,
+          smtpPassword: body.smtpPassword && body.smtpPassword !== '••••••••' ? encryptSecret(body.smtpPassword) : null,
+          telegramBotToken: body.telegramBotToken && body.telegramBotToken !== '••••••••' ? encryptSecret(body.telegramBotToken.trim()) : null,
         })
         .select('*')
         .single();
@@ -160,7 +161,7 @@ export const POST = withAuth(async (request: NextRequest, { user }) => {
       const userParam = isResend ? 'resend' : (body.smtpUser || existingSettings?.smtpUser);
       const password = (body.smtpPassword && body.smtpPassword !== '••••••••')
         ? body.smtpPassword
-        : existingSettings?.smtpPassword;
+        : decryptSecret(existingSettings?.smtpPassword);
       const from = body.smtpFrom || existingSettings?.smtpFrom || userParam;
       const to = body.emailTo || existingSettings?.emailTo || user.email;
 
