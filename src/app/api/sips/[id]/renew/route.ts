@@ -94,52 +94,34 @@ export const POST = withAuth(async (request: NextRequest, { user }, routeParams)
 
     const renewalNotes = body.notes?.trim() || `Renewed from RD/SIP schedule #${existing.id} with account/folio #${existing.folioNumber || 'N/A'}`;
 
-    // 1. Mark previous schedule as COMPLETED
-    const { data: updatedOld, error: updErr } = await supabase
-      .from('sip_schedules')
-      .update({
-        status: 'COMPLETED',
-        updatedAt: new Date().toISOString(),
-      })
-      .eq('id', existing.id)
-      .select('*')
-      .single();
+    const { data: rpcResult, error: rpcErr } = await supabase.rpc("renew_sip_schedule", {
+      p_old_id: existing.id,
+      p_user_id: user.id,
+      p_new_id: crypto.randomUUID(),
+      p_name: existing.name,
+      p_asset_type: existing.assetType,
+      p_frequency: frequency,
+      p_installment_amount: installmentAmount,
+      p_day_of_week: dayOfWeek ? parseInt(dayOfWeek, 10) : null,
+      p_day_of_month: dayOfMonth ? parseInt(dayOfMonth, 10) : null,
+      p_start_date: start.toISOString(),
+      p_end_date: end ? end.toISOString() : null,
+      p_scheme_code: existing.schemeCode,
+      p_scheme_name: existing.schemeName,
+      p_folio_number: existing.folioNumber,
+      p_annual_rate: annualRate,
+      p_tenure_months: tenureMonths,
+      p_compounding_frequency: compoundingFrequency,
+      p_target_maturity_amount: targetMaturityAmount,
+      p_next_execution_date: nextDate.toISOString(),
+      p_notes: renewalNotes,
+    });
 
-    if (updErr) throw new Error(updErr.message);
+    if (rpcErr || !rpcResult) {
+      throw new Error(rpcErr?.message || "Failed to renew SIP schedule atomically");
+    }
 
-    // 2. Create the renewed RD/SIP schedule with the identical folio / account number
-    const { data: renewed, error: insErr } = await supabase
-      .from('sip_schedules')
-      .insert({
-        id: crypto.randomUUID(),
-        userId: user.id,
-        name: existing.name,
-        assetType: existing.assetType,
-        frequency,
-        installmentAmount,
-        dayOfWeek: dayOfWeek ? parseInt(dayOfWeek, 10) : null,
-        dayOfMonth: dayOfMonth ? parseInt(dayOfMonth, 10) : null,
-        startDate: start.toISOString(),
-        endDate: end ? end.toISOString() : null,
-        schemeCode: existing.schemeCode,
-        schemeName: existing.schemeName,
-        folioNumber: existing.folioNumber, // Same account number preserved
-        annualRate,
-        tenureMonths,
-        compoundingFrequency,
-        targetMaturityAmount,
-        nextExecutionDate: nextDate.toISOString(),
-        notes: renewalNotes,
-        status: 'ACTIVE',
-        totalInvested: 0,
-        installmentsExecuted: 0,
-      })
-      .select('*')
-      .single();
-
-    if (insErr) throw new Error(insErr.message);
-
-    const result = { oldSip: updatedOld, renewedSip: renewed };
+    const result = rpcResult as { oldSip: any; renewedSip: any };
 
     return NextResponse.json(
       {

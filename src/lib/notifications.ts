@@ -13,6 +13,7 @@
 
 import crypto from 'crypto';
 import { supabase } from '@/lib/db';
+import { decryptSecret } from '@/lib/crypto';
 import { calculateFixedDeposit, parseDateUTC, CompoundingFrequency } from '@/lib/financial';
 import { dispatchWebhookAlert } from '@/lib/webhook';
 import { sendMaturityEmail } from '@/lib/email';
@@ -264,11 +265,19 @@ export async function scanMaturityAlertsForUser(
 
     // 9. Dispatch User-Configured Email & Telegram Alerts (Non-blocking)
     try {
-      const { data: userSettings } = await supabase
+      const { data: rawUserSettings } = await supabase
         .from('user_settings')
         .select('*')
         .eq('userId', deposit.userId)
         .maybeSingle();
+
+      const userSettings = rawUserSettings
+        ? {
+            ...rawUserSettings,
+            smtpPassword: decryptSecret(rawUserSettings.smtpPassword),
+            telegramBotToken: decryptSecret(rawUserSettings.telegramBotToken),
+          }
+        : null;
 
       if (userSettings) {
         const shouldSendForThreshold =
