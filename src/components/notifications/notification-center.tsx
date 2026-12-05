@@ -118,13 +118,17 @@ export function NotificationCenter() {
   const [scanning, setScanning] = useState(false);
   const [filterUnreadOnly, setFilterUnreadOnly] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
+  const fetchVersionRef = useRef(0);
 
   // Fetch notifications list
   const fetchNotifications = useCallback(async (showSpinner = false) => {
+    const requestVersion = ++fetchVersionRef.current;
     try {
       if (showSpinner) setLoading(true);
-      const res = await fetch(`/api/notifications?limit=25`);
-      if (res.ok) {
+      const res = await fetch(`/api/notifications?limit=25`, {
+        cache: 'no-store',
+      });
+      if (res.ok && requestVersion === fetchVersionRef.current) {
         const data = await res.json();
         setNotifications(data.notifications || []);
         setUnreadCount(typeof data.unreadCount === 'number' ? data.unreadCount : 0);
@@ -172,6 +176,7 @@ export function NotificationCenter() {
   // Mark single notification as read
   const handleMarkAsRead = async (id: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
+    fetchVersionRef.current += 1;
     try {
       // Optimistic update
       setNotifications((prev) =>
@@ -181,6 +186,7 @@ export function NotificationCenter() {
 
       const res = await fetch(`/api/notifications/${id}/read`, {
         method: 'PATCH',
+        keepalive: true,
       });
       if (!res.ok) {
         // Rollback on failure
@@ -194,6 +200,7 @@ export function NotificationCenter() {
   // Mark all notifications as read
   const handleMarkAllAsRead = async () => {
     if (unreadCount === 0) return;
+    fetchVersionRef.current += 1;
     try {
       // Optimistic update
       setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
@@ -201,6 +208,7 @@ export function NotificationCenter() {
 
       const res = await fetch('/api/notifications/mark-all-read', {
         method: 'POST',
+        keepalive: true,
       });
       if (!res.ok) {
         fetchNotifications(false);

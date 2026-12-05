@@ -67,7 +67,12 @@ export const GET = withAuth(async (request: NextRequest, { user }) => {
         limit,
         offset,
       },
-      { status: 200 }
+      {
+        status: 200,
+        headers: {
+          'Cache-Control': 'no-store, no-cache, must-revalidate',
+        },
+      }
     );
   } catch (error: any) {
     console.error('[API /api/notifications GET] Internal Error:', {
