@@ -21,9 +21,7 @@ export interface EmailServerConfig {
   from: string;
 }
 
-export interface DepositEmailPayload {
-  to: string;
-  recipientName?: string;
+export interface MaturityEmailItem {
   bankName: string;
   accountNumber: string;
   principalAmount: number;
@@ -31,7 +29,92 @@ export interface DepositEmailPayload {
   maturityDate: string;
   daysRemaining: number;
   eventType: string; // 'MATURED_TODAY' | 'MATURING_7_DAYS' | 'MATURING_14_DAYS' | 'MATURING_30_DAYS'
+}
+
+export interface DepositEmailPayload extends MaturityEmailItem {
+  to: string;
+  recipientName?: string;
   currencySymbol?: string;
+  appUrl?: string;
+}
+
+export interface MaturityDigestEmailPayload {
+  to: string;
+  recipientName?: string;
+  deposits: MaturityEmailItem[];
+  currencySymbol?: string;
+  appUrl?: string;
+}
+
+const EVENT_PRIORITY: Record<string, number> = {
+  MATURED_TODAY: 0,
+  MATURING_7_DAYS: 1,
+  MATURING_14_DAYS: 2,
+  MATURING_30_DAYS: 3,
+};
+
+function escapeHtml(value: string): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function formatMoney(amount: number, symbol: string): string {
+  const num = Number(amount || 0);
+  const locale = symbol === '₹' ? 'en-IN' : 'en-US';
+  return `${symbol}${num.toLocaleString(locale, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+function getAlertStyle(item: MaturityEmailItem) {
+  const isMatured = item.daysRemaining <= 0 || item.eventType === 'MATURED_TODAY';
+  if (isMatured) {
+    return {
+      isMatured: true,
+      badgeBg: '#e11d48',
+      badgeText: item.daysRemaining < 0 ? `MATURED (${Math.abs(item.daysRemaining)}D AGO)` : 'MATURED TODAY',
+      cardBorder: '#fecdd3',
+      pillBg: '#ffe4e6',
+      pillText: '#be123c',
+      sectionTitle: 'Matured — Immediate Action Recommended',
+    };
+  }
+  if (item.daysRemaining <= 7 || item.eventType === 'MATURING_7_DAYS') {
+    return {
+      isMatured: false,
+      badgeBg: '#d97706',
+      badgeText: `${item.daysRemaining} DAY${item.daysRemaining === 1 ? '' : 'S'} LEFT`,
+      cardBorder: '#fde68a',
+      pillBg: '#fef3c7',
+      pillText: '#b45309',
+      sectionTitle: 'Maturing Within 7 Days',
+    };
+  }
+  if (item.daysRemaining <= 14 || item.eventType === 'MATURING_14_DAYS') {
+    return {
+      isMatured: false,
+      badgeBg: '#ea580c',
+      badgeText: `${item.daysRemaining} DAYS LEFT`,
+      cardBorder: '#fed7aa',
+      pillBg: '#ffedd5',
+      pillText: '#c2410c',
+      sectionTitle: 'Maturing Within 14 Days',
+    };
+  }
+  return {
+    isMatured: false,
+    badgeBg: '#2563eb',
+    badgeText: `${item.daysRemaining} DAYS LEFT`,
+    cardBorder: '#bfdbfe',
+    pillBg: '#dbeafe',
+    pillText: '#1d4ed8',
+    sectionTitle: 'Upcoming 30-Day Horizon',
+  };
 }
 
 /**
@@ -67,123 +150,379 @@ export async function verifyEmailConnection(config: EmailServerConfig): Promise<
 }
 
 /**
- * Generates responsive HTML email template for FD maturity alerts
+ * Generates an adaptive, email-client-safe HTML + plain-text template for one or multiple FD maturity alerts.
  */
-export function generateMaturityEmailHtml(payload: DepositEmailPayload): { subject: string; html: string; text: string } {
+export function generateMaturityDigestEmailHtml(
+  payload: MaturityDigestEmailPayload
+): { subject: string; html: string; text: string } {
   const symbol = payload.currencySymbol || '₹';
-  const isMatured = payload.daysRemaining <= 0 || payload.eventType === 'MATURED_TODAY';
-  const formattedPrincipal = `${symbol}${Number(payload.principalAmount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  const formattedPayout = `${symbol}${Number(payload.maturityAmount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  
-  const subject = isMatured
-    ? `🚨 [AssetPulse] Fixed Deposit at ${payload.bankName} (${payload.accountNumber}) Has Matured Today!`
-    : `⏰ [AssetPulse] Fixed Deposit at ${payload.bankName} matures in ${payload.daysRemaining} days`;
+  const sortedDeposits = [...(payload.deposits || [])].sort((a, b) => {
+    const pA = EVENT_PRIORITY[a.eventType] ?? 99;
+    const pB = EVENT_PRIORITY[b.eventType] ?? 99;
+    if (pA !== pB) return pA - pB;
+    return a.daysRemaining - b.daysRemaining;
+  });
 
-  const bannerColor = isMatured ? '#e11d48' : '#d97706';
-  const badgeText = isMatured ? 'MATURED TODAY' : `${payload.daysRemaining} DAYS REMAINING`;
+  if (sortedDeposits.length === 0) {
+    throw new Error('At least one deposit is required to generate a maturity email.');
+  }
 
-  const html = `
-<!DOCTYPE html>
-<html>
+  const maturedItems = sortedDeposits.filter(
+    (d) => d.daysRemaining <= 0 || d.eventType === 'MATURED_TODAY'
+  );
+  const upcomingItems = sortedDeposits.filter(
+    (d) => d.daysRemaining > 0 && d.eventType !== 'MATURED_TODAY'
+  );
+
+  const totalCount = sortedDeposits.length;
+  const maturedCount = maturedItems.length;
+  const upcomingCount = upcomingItems.length;
+  const hasMatured = maturedCount > 0;
+
+  const totalPrincipal = sortedDeposits.reduce((sum, d) => sum + Number(d.principalAmount || 0), 0);
+  const totalPayout = sortedDeposits.reduce((sum, d) => sum + Number(d.maturityAmount || 0), 0);
+  const totalInterest = Math.max(0, totalPayout - totalPrincipal);
+
+  const formattedTotalPrincipal = formatMoney(totalPrincipal, symbol);
+  const formattedTotalPayout = formatMoney(totalPayout, symbol);
+  const formattedTotalInterest = formatMoney(totalInterest, symbol);
+
+  let subject: string;
+  if (totalCount === 1) {
+    const single = sortedDeposits[0];
+    subject =
+      single.daysRemaining <= 0 || single.eventType === 'MATURED_TODAY'
+        ? `🚨 [AssetPulse] Fixed Deposit at ${single.bankName} (${single.accountNumber}) Matured Today`
+        : `⏰ [AssetPulse] Fixed Deposit at ${single.bankName} matures in ${single.daysRemaining} day${single.daysRemaining === 1 ? '' : 's'}`;
+  } else if (maturedCount > 0 && upcomingCount > 0) {
+    subject = `🚨 [AssetPulse] Maturity Digest: ${maturedCount} Matured Today & ${upcomingCount} Upcoming (${formattedTotalPayout} Total)`;
+  } else if (maturedCount > 0) {
+    subject = `🚨 [AssetPulse] Action Required: ${maturedCount} Fixed Deposits Matured Today (${formattedTotalPayout})`;
+  } else {
+    subject = `⏰ [AssetPulse] Maturity Digest: ${upcomingCount} Fixed Deposits Maturing Soon (${formattedTotalPayout})`;
+  }
+
+  const bannerBg = hasMatured ? '#fff1f2' : '#fffbeb';
+  const bannerBorder = hasMatured ? '#e11d48' : '#d97706';
+  const bannerTextColor = hasMatured ? '#be123c' : '#b45309';
+  const bannerBadgeBg = hasMatured ? '#e11d48' : '#d97706';
+  const bannerBadgeLabel =
+    totalCount === 1
+      ? getAlertStyle(sortedDeposits[0]).badgeText
+      : hasMatured
+        ? `${maturedCount} MATURED${upcomingCount > 0 ? ` · ${upcomingCount} UPCOMING` : ''}`
+        : `${upcomingCount} UPCOMING MATURITIES`;
+
+  const bannerHeadline = hasMatured
+    ? totalCount === 1
+      ? 'Immediate Action Recommended: Liquidation or Renewal'
+      : `${maturedCount} certificate${maturedCount === 1 ? ' has' : 's have'} reached maturity`
+    : totalCount === 1
+      ? 'Upcoming Fixed Deposit Maturity Reminder'
+      : `${upcomingCount} upcoming maturity alerts in your portfolio`;
+
+  const preheader =
+    totalCount === 1
+      ? `${sortedDeposits[0].bankName} (${sortedDeposits[0].accountNumber}) — Payout ${formattedTotalPayout} on ${sortedDeposits[0].maturityDate}.`
+      : `${totalCount} fixed deposit updates (${maturedCount} matured, ${upcomingCount} upcoming). Combined payout: ${formattedTotalPayout}.`;
+
+  const rawAppUrl = (
+    payload.appUrl ||
+    process.env.APP_URL ||
+    process.env.NEXT_PUBLIC_APP_URL ||
+    ''
+  ).trim();
+  const safeAppUrl =
+    rawAppUrl && /^https?:\/\//i.test(rawAppUrl) ? rawAppUrl.replace(/\/+$/, '') : '';
+
+  const safeRecipientName = payload.recipientName ? escapeHtml(payload.recipientName) : '';
+  const introParagraph =
+    totalCount === 1
+      ? hasMatured
+        ? `Your fixed deposit certificate with <strong>${escapeHtml(sortedDeposits[0].bankName)}</strong> has completed its tenure. Review the payout breakdown below:`
+        : `Your fixed deposit certificate with <strong>${escapeHtml(sortedDeposits[0].bankName)}</strong> is scheduled to mature on <strong>${escapeHtml(sortedDeposits[0].maturityDate)}</strong>.`
+      : `Here is your consolidated maturity summary across <strong>${totalCount} fixed deposit certificates</strong> in a single digest—no individual follow-up emails were sent for these items.`;
+
+  const depositCardsHtml = sortedDeposits
+    .map((item) => {
+      const style = getAlertStyle(item);
+      const itemPrincipal = formatMoney(item.principalAmount, symbol);
+      const itemPayout = formatMoney(item.maturityAmount, symbol);
+      const itemInterest = formatMoney(
+        Math.max(0, Number(item.maturityAmount || 0) - Number(item.principalAmount || 0)),
+        symbol
+      );
+
+      return `
+        <table role="presentation" cellpadding="0" cellspacing="0" width="100%" class="email-subcard" style="width: 100%; border-collapse: separate; border-spacing: 0; margin: 0 0 14px 0; background-color: #ffffff; border: 1px solid ${style.cardBorder}; border-radius: 12px; overflow: hidden;">
+          <tr>
+            <td style="padding: 14px 16px 10px 16px; border-bottom: 1px solid #f1f5f9;" class="email-border">
+              <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="width: 100%; border-collapse: collapse;">
+                <tr>
+                  <td valign="middle" style="padding: 0 8px 0 0;">
+                    <div class="email-text" style="font-size: 15px; font-weight: 700; color: #0f172a; line-height: 1.3;">
+                      ${escapeHtml(item.bankName)}
+                    </div>
+                    <div style="margin-top: 4px;">
+                      <span class="email-pill-mono" style="display: inline-block; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 11px; color: #475569; background-color: #f1f5f9; padding: 2px 7px; border-radius: 5px;">
+                        ${escapeHtml(item.accountNumber)}
+                      </span>
+                    </div>
+                  </td>
+                  <td valign="top" align="right" style="white-space: nowrap;">
+                    <span style="display: inline-block; background-color: ${style.pillBg}; color: ${style.pillText}; border: 1px solid ${style.cardBorder}; font-size: 10px; font-weight: 800; padding: 4px 8px; border-radius: 999px; letter-spacing: 0.4px; text-transform: uppercase;">
+                      ${escapeHtml(style.badgeText)}
+                    </span>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding: 12px 16px;">
+              <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="width: 100%; border-collapse: collapse;">
+                <tr>
+                  <td class="detail-cell" width="50%" valign="top" style="padding: 4px 8px 8px 0;">
+                    <div class="email-subtext" style="font-size: 11px; font-weight: 600; color: #64748b; text-transform: uppercase; letter-spacing: 0.3px;">Principal</div>
+                    <div class="email-text" style="font-size: 14px; font-weight: 700; color: #0f172a; margin-top: 2px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;">${escapeHtml(itemPrincipal)}</div>
+                  </td>
+                  <td class="detail-cell" width="50%" valign="top" style="padding: 4px 0 8px 8px;">
+                    <div class="email-subtext" style="font-size: 11px; font-weight: 600; color: #64748b; text-transform: uppercase; letter-spacing: 0.3px;">Maturity Payout</div>
+                    <div style="font-size: 15px; font-weight: 800; color: #059669; margin-top: 2px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;">${escapeHtml(itemPayout)}</div>
+                  </td>
+                </tr>
+                <tr>
+                  <td class="detail-cell" width="50%" valign="top" style="padding: 4px 8px 0 0;">
+                    <div class="email-subtext" style="font-size: 11px; font-weight: 600; color: #64748b; text-transform: uppercase; letter-spacing: 0.3px;">Interest Earned</div>
+                    <div style="font-size: 13px; font-weight: 600; color: #0d9488; margin-top: 2px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;">+${escapeHtml(itemInterest)}</div>
+                  </td>
+                  <td class="detail-cell" width="50%" valign="top" style="padding: 4px 0 0 8px;">
+                    <div class="email-subtext" style="font-size: 11px; font-weight: 600; color: #64748b; text-transform: uppercase; letter-spacing: 0.3px;">Maturity Date</div>
+                    <div class="email-text" style="font-size: 13px; font-weight: 600; color: #0f172a; margin-top: 2px;">${escapeHtml(item.maturityDate)}</div>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+        </table>
+      `;
+    })
+    .join('');
+
+  const summaryKpiHtml = `
+    <table role="presentation" cellpadding="0" cellspacing="0" width="100%" class="email-muted-box" style="width: 100%; border-collapse: separate; border-spacing: 0; margin: 18px 0 22px 0; background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px;">
+      <tr>
+        <td class="kpi-cell" width="33%" valign="top" style="padding: 14px 12px; border-right: 1px solid #e2e8f0;">
+          <div class="email-subtext" style="font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; color: #64748b;">Deposits Alerted</div>
+          <div class="email-text" style="font-size: 18px; font-weight: 800; color: #0f172a; margin-top: 3px;">${totalCount} ${totalCount === 1 ? 'FD' : 'FDs'}</div>
+          <div class="email-subtext" style="font-size: 11px; color: #64748b; margin-top: 2px;">
+            ${maturedCount > 0 ? `${maturedCount} matured` : ''}${maturedCount > 0 && upcomingCount > 0 ? ' · ' : ''}${upcomingCount > 0 ? `${upcomingCount} upcoming` : ''}
+          </div>
+        </td>
+        <td class="kpi-cell" width="33%" valign="top" style="padding: 14px 12px; border-right: 1px solid #e2e8f0;">
+          <div class="email-subtext" style="font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; color: #64748b;">${totalCount > 1 ? 'Total Principal' : 'Principal'}</div>
+          <div class="email-text" style="font-size: 16px; font-weight: 700; color: #0f172a; margin-top: 4px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;">${escapeHtml(formattedTotalPrincipal)}</div>
+          <div class="email-subtext" style="font-size: 11px; color: #0d9488; margin-top: 2px;">+${escapeHtml(formattedTotalInterest)} gain</div>
+        </td>
+        <td class="kpi-cell kpi-last" width="34%" valign="top" style="padding: 14px 12px; background-color: #ecfdf5; border-radius: 0 11px 11px 0;">
+          <div style="font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; color: #065f46;">${totalCount > 1 ? 'Combined Payout' : 'Total Payout'}</div>
+          <div style="font-size: 17px; font-weight: 800; color: #047857; margin-top: 4px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;">${escapeHtml(formattedTotalPayout)}</div>
+          <div style="font-size: 11px; color: #065f46; margin-top: 2px;">Maturity value</div>
+        </td>
+      </tr>
+    </table>
+  `;
+
+  const ctaHtml = safeAppUrl
+    ? `
+      <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin: 22px 0 8px 0;">
+        <tr>
+          <td align="center">
+            <a href="${escapeHtml(safeAppUrl)}/dashboard" target="_blank" style="display: inline-block; background-color: #059669; color: #ffffff; font-size: 13px; font-weight: 700; text-decoration: none; padding: 12px 24px; border-radius: 10px;">
+              Open AssetPulse Portfolio &rarr;
+            </a>
+          </td>
+        </tr>
+      </table>
+    `
+    : '';
+
+  const html = `<!DOCTYPE html>
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>${subject}</title>
+  <meta name="color-scheme" content="light dark">
+  <meta name="supported-color-schemes" content="light dark">
+  <title>${escapeHtml(subject)}</title>
+  <style>
+    @media only screen and (max-width: 600px) {
+      .email-outer-pad { padding: 12px 8px !important; }
+      .email-body-pad { padding: 18px 14px !important; }
+      .kpi-cell {
+        display: block !important;
+        width: 100% !important;
+        box-sizing: border-box !important;
+        border-right: none !important;
+        border-bottom: 1px solid #e2e8f0 !important;
+        border-radius: 0 !important;
+      }
+      .kpi-last {
+        border-bottom: none !important;
+        border-radius: 0 0 11px 11px !important;
+      }
+      .detail-cell {
+        display: block !important;
+        width: 100% !important;
+        padding: 4px 0 !important;
+      }
+    }
+    @media (prefers-color-scheme: dark) {
+      .email-bg { background-color: #090d16 !important; }
+      .email-card { background-color: #0f172a !important; border-color: #1e293b !important; }
+      .email-subcard { background-color: #111c33 !important; }
+      .email-muted-box { background-color: #1e293b !important; border-color: #334155 !important; }
+      .email-text { color: #f8fafc !important; }
+      .email-subtext { color: #94a3b8 !important; }
+      .email-border { border-color: #1e293b !important; }
+      .email-pill-mono { background-color: #1e293b !important; color: #cbd5e1 !important; }
+      .email-footer { background-color: #0b1120 !important; border-color: #1e293b !important; color: #64748b !important; }
+    }
+  </style>
 </head>
-<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; color: #1e293b; margin: 0; padding: 24px;">
-  <div style="max-width: 560px; margin: 0 auto; background: #ffffff; border-radius: 16px; overflow: hidden; border: 1px solid #e2e8f0; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);">
-    <!-- Header -->
-    <div style="background: linear-gradient(135deg, #08ad6a 0%, #201e51 100%); padding: 24px; text-align: center; color: #ffffff;">
-      <h1 style="margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -0.5px;">AssetPulse</h1>
-      <p style="margin: 4px 0 0; font-size: 13px; opacity: 0.9;">Fixed Deposit Maturity & Portfolio Manager</p>
-    </div>
-
-    <!-- Alert Banner -->
-    <div style="background-color: ${bannerColor}15; border-bottom: 2px solid ${bannerColor}; padding: 14px 24px; display: flex; align-items: center;">
-      <span style="display: inline-block; background-color: ${bannerColor}; color: #ffffff; font-size: 11px; font-weight: 800; padding: 3px 8px; border-radius: 6px; letter-spacing: 0.5px; text-transform: uppercase;">
-        ${badgeText}
-      </span>
-      <span style="margin-left: 10px; font-size: 13px; font-weight: 700; color: ${bannerColor};">
-        ${isMatured ? 'Immediate Action Required: Liquidation or Renewal' : 'Upcoming Maturity Alert'}
-      </span>
-    </div>
-
-    <!-- Body Content -->
-    <div style="padding: 24px;">
-      <p style="margin-top: 0; font-size: 14px; line-height: 1.6; color: #475569;">
-        Hello${payload.recipientName ? ` <strong>${payload.recipientName}</strong>` : ''},
-      </p>
-      <p style="font-size: 14px; line-height: 1.6; color: #475569;">
-        ${isMatured 
-          ? `Your fixed deposit certificate with <strong>${payload.bankName}</strong> has completed its tenure today. Please review the details below:`
-          : `This is a reminder that your fixed deposit with <strong>${payload.bankName}</strong> will reach maturity on <strong>${payload.maturityDate}</strong>.`}
-      </p>
-
-      <!-- Deposit Breakdown Card -->
-      <table style="width: 100%; border-collapse: collapse; margin: 20px 0; background-color: #f8fafc; border-radius: 12px; overflow: hidden; border: 1px solid #e2e8f0;">
-        <tr>
-          <td style="padding: 12px 16px; border-bottom: 1px solid #e2e8f0; font-size: 12px; color: #64748b; font-weight: 600;">Bank / Institution</td>
-          <td style="padding: 12px 16px; border-bottom: 1px solid #e2e8f0; font-size: 13px; color: #0f172a; font-weight: 700; text-align: right;">${payload.bankName}</td>
-        </tr>
-        <tr>
-          <td style="padding: 12px 16px; border-bottom: 1px solid #e2e8f0; font-size: 12px; color: #64748b; font-weight: 600;">Account Number</td>
-          <td style="padding: 12px 16px; border-bottom: 1px solid #e2e8f0; font-size: 13px; font-family: monospace; color: #0f172a; text-align: right;">${payload.accountNumber}</td>
-        </tr>
-        <tr>
-          <td style="padding: 12px 16px; border-bottom: 1px solid #e2e8f0; font-size: 12px; color: #64748b; font-weight: 600;">Principal Invested</td>
-          <td style="padding: 12px 16px; border-bottom: 1px solid #e2e8f0; font-size: 13px; color: #0f172a; font-weight: 600; text-align: right;">${formattedPrincipal}</td>
-        </tr>
-        <tr style="background-color: #f0fdf4;">
-          <td style="padding: 14px 16px; font-size: 13px; color: #166534; font-weight: 700;">Total Payout (Maturity Amount)</td>
-          <td style="padding: 14px 16px; font-size: 16px; color: #15803d; font-weight: 800; text-align: right; font-family: monospace;">${formattedPayout}</td>
-        </tr>
-        <tr>
-          <td style="padding: 12px 16px; font-size: 12px; color: #64748b; font-weight: 600;">Maturity Date</td>
-          <td style="padding: 12px 16px; font-size: 13px; color: #0f172a; font-weight: 600; text-align: right;">${payload.maturityDate}</td>
-        </tr>
-      </table>
-
-      <p style="font-size: 13px; color: #64748b; line-height: 1.5;">
-        You can log into AssetPulse to record the closure disposition into your permanent financial audit memory.
-      </p>
-    </div>
-
-    <!-- Footer -->
-    <div style="background-color: #f1f5f9; padding: 16px 24px; text-align: center; font-size: 11px; color: #94a3b8; border-top: 1px solid #e2e8f0;">
-      AssetPulse Open-Source Portfolio Tracker • Automated Notifications
-    </div>
+<body class="email-bg" style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f1f5f9; color: #1e293b; margin: 0; padding: 0; -webkit-text-size-adjust: 100%;">
+  <div style="display: none; max-height: 0; overflow: hidden; opacity: 0; mso-hide: all;">
+    ${escapeHtml(preheader)}
   </div>
+  <table role="presentation" cellpadding="0" cellspacing="0" width="100%" class="email-bg" style="width: 100%; background-color: #f1f5f9; border-collapse: collapse;">
+    <tr>
+      <td align="center" class="email-outer-pad" style="padding: 24px 12px;">
+        <table role="presentation" cellpadding="0" cellspacing="0" width="600" class="email-card" style="max-width: 600px; width: 100%; background-color: #ffffff; border-radius: 16px; overflow: hidden; border: 1px solid #e2e8f0; border-collapse: separate; border-spacing: 0;">
+          <!-- Header -->
+          <tr>
+            <td style="background: linear-gradient(135deg, #08ad6a 0%, #201e51 100%); background-color: #0f5132; padding: 24px 20px; text-align: center; color: #ffffff;">
+              <div style="font-size: 22px; font-weight: 800; letter-spacing: -0.4px; color: #ffffff;">AssetPulse</div>
+              <div style="margin-top: 4px; font-size: 12px; color: #e2e8f0;">
+                ${totalCount > 1 ? 'Consolidated Maturity Digest' : 'Fixed Deposit Maturity Alert'}
+              </div>
+            </td>
+          </tr>
+
+          <!-- Status Banner -->
+          <tr>
+            <td style="background-color: ${bannerBg}; border-bottom: 2px solid ${bannerBorder}; padding: 14px 20px;">
+              <span style="display: inline-block; background-color: ${bannerBadgeBg}; color: #ffffff; font-size: 10px; font-weight: 800; padding: 4px 8px; border-radius: 6px; letter-spacing: 0.5px; text-transform: uppercase; vertical-align: middle;">
+                ${escapeHtml(bannerBadgeLabel)}
+              </span>
+              <span style="display: inline-block; margin-left: 8px; font-size: 13px; font-weight: 700; color: ${bannerTextColor}; vertical-align: middle;">
+                ${escapeHtml(bannerHeadline)}
+              </span>
+            </td>
+          </tr>
+
+          <!-- Main Body -->
+          <tr>
+            <td class="email-body-pad" style="padding: 24px 24px 20px 24px;">
+              <p class="email-text" style="margin: 0 0 10px 0; font-size: 14px; line-height: 1.6; color: #334155;">
+                Hello${safeRecipientName ? ` <strong>${safeRecipientName}</strong>` : ''},
+              </p>
+              <p class="email-subtext" style="margin: 0 0 6px 0; font-size: 14px; line-height: 1.6; color: #475569;">
+                ${introParagraph}
+              </p>
+
+              ${summaryKpiHtml}
+
+              <div class="email-subtext" style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; color: #64748b; margin: 0 0 10px 0;">
+                ${totalCount > 1 ? `Certificate Breakdown (${totalCount})` : 'Certificate Breakdown'}
+              </div>
+
+              ${depositCardsHtml}
+
+              ${ctaHtml}
+
+              <p class="email-subtext" style="margin: 16px 0 0 0; font-size: 12px; color: #64748b; line-height: 1.55;">
+                Log in to AssetPulse to renew, reinvest, or record closure disposition into your immutable audit ledger. You can manage alert windows in <strong>Settings &rarr; Notifications</strong>.
+              </p>
+            </td>
+          </tr>
+
+          <!-- Footer -->
+          <tr>
+            <td class="email-footer" style="background-color: #f8fafc; padding: 14px 20px; text-align: center; font-size: 11px; color: #94a3b8; border-top: 1px solid #e2e8f0;">
+              AssetPulse Open-Source Portfolio Tracker &bull; Consolidated Automated Digest
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
 </body>
-</html>
-  `;
+</html>`.trim();
 
-  const text = `
-[AssetPulse Maturity Alert]
-${subject}
+  const textLines = [
+    `[AssetPulse] ${bannerHeadline}`,
+    subject,
+    '',
+    `Summary: ${totalCount} deposit(s) (${maturedCount} matured, ${upcomingCount} upcoming)`,
+    `Total Principal: ${formattedTotalPrincipal}`,
+    `Total Payout: ${formattedTotalPayout} (+${formattedTotalInterest} interest)`,
+    '',
+    ...sortedDeposits.flatMap((item, idx) => {
+      const style = getAlertStyle(item);
+      return [
+        `${idx + 1}. ${item.bankName} (${item.accountNumber}) — ${style.badgeText}`,
+        `   Principal: ${formatMoney(item.principalAmount, symbol)} | Payout: ${formatMoney(item.maturityAmount, symbol)} | Maturity Date: ${item.maturityDate}`,
+      ];
+    }),
+    '',
+    safeAppUrl
+      ? `Manage your portfolio: ${safeAppUrl}/dashboard`
+      : 'Log in to AssetPulse to renew or close matured fixed deposits.',
+  ];
 
-Bank: ${payload.bankName}
-Account Number: ${payload.accountNumber}
-Principal: ${formattedPrincipal}
-Maturity Amount: ${formattedPayout}
-Maturity Date: ${payload.maturityDate}
-Status: ${isMatured ? 'MATURED TODAY' : `${payload.daysRemaining} days left`}
-
-Log in to AssetPulse to manage or close this fixed deposit.
-  `.trim();
-
-  return { subject, html, text };
+  return {
+    subject,
+    html,
+    text: textLines.join('\n'),
+  };
 }
 
 /**
- * Dispatches an email notification for a deposit
+ * Generates adaptive HTML email template for a single FD maturity alert (backward-compatible helper).
  */
-export async function sendMaturityEmail(
+export function generateMaturityEmailHtml(payload: DepositEmailPayload): { subject: string; html: string; text: string } {
+  return generateMaturityDigestEmailHtml({
+    to: payload.to,
+    recipientName: payload.recipientName,
+    currencySymbol: payload.currencySymbol,
+    appUrl: payload.appUrl,
+    deposits: [
+      {
+        bankName: payload.bankName,
+        accountNumber: payload.accountNumber,
+        principalAmount: payload.principalAmount,
+        maturityAmount: payload.maturityAmount,
+        maturityDate: payload.maturityDate,
+        daysRemaining: payload.daysRemaining,
+        eventType: payload.eventType,
+      },
+    ],
+  });
+}
+
+/**
+ * Dispatches a consolidated email notification covering one or multiple maturing fixed deposits.
+ */
+export async function sendMaturityDigestEmail(
   config: EmailServerConfig,
-  payload: DepositEmailPayload
+  payload: MaturityDigestEmailPayload
 ): Promise<{ success: boolean; error?: string }> {
   try {
+    if (!payload.deposits || payload.deposits.length === 0) {
+      return { success: true };
+    }
     const transporter = createEmailTransporter(config);
-    const { subject, html, text } = generateMaturityEmailHtml(payload);
+    const { subject, html, text } = generateMaturityDigestEmailHtml(payload);
 
     await transporter.sendMail({
       from: config.from,
@@ -198,4 +537,30 @@ export async function sendMaturityEmail(
     console.error('[AssetPulse Email Dispatch Error]:', err);
     return { success: false, error: err.message || 'Failed to dispatch email' };
   }
+}
+
+/**
+ * Dispatches an email notification for a deposit (backward-compatible wrapper).
+ */
+export async function sendMaturityEmail(
+  config: EmailServerConfig,
+  payload: DepositEmailPayload
+): Promise<{ success: boolean; error?: string }> {
+  return sendMaturityDigestEmail(config, {
+    to: payload.to,
+    recipientName: payload.recipientName,
+    currencySymbol: payload.currencySymbol,
+    appUrl: payload.appUrl,
+    deposits: [
+      {
+        bankName: payload.bankName,
+        accountNumber: payload.accountNumber,
+        principalAmount: payload.principalAmount,
+        maturityAmount: payload.maturityAmount,
+        maturityDate: payload.maturityDate,
+        daysRemaining: payload.daysRemaining,
+        eventType: payload.eventType,
+      },
+    ],
+  });
 }

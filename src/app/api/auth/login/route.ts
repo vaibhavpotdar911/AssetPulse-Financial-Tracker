@@ -5,7 +5,7 @@ import {
   verifyPassword,
   createSessionToken,
   SESSION_COOKIE_NAME,
-  SESSION_COOKIE_OPTIONS,
+  getRequestSessionCookieOptions,
 } from '@/lib/auth';
 
 export const runtime = 'nodejs';
@@ -99,7 +99,7 @@ export async function POST(request: NextRequest) {
       { status: 200 }
     );
 
-    response.cookies.set(SESSION_COOKIE_NAME, token, SESSION_COOKIE_OPTIONS);
+    response.cookies.set(SESSION_COOKIE_NAME, token, getRequestSessionCookieOptions(request));
 
     return response;
   } catch (error: any) {

@@ -28,6 +28,8 @@ data:
   NODE_ENV: "production"
   PORT: "3000"
   DB_TYPE: "mysql"
+  ENABLE_DEMO_LOGIN: "false"
+  ALLOW_REGISTRATION: "true"
 ---
 apiVersion: apps/v1
 kind: Deployment

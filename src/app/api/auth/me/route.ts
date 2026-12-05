@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabase, getDatabaseType, getSafeDatabaseHost } from '@/lib/db';
-import { getSessionFromRequest, SESSION_COOKIE_NAME } from '@/lib/auth';
+import { getSessionFromRequest, SESSION_COOKIE_NAME, getRequestClearCookieOptions } from '@/lib/auth';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -33,14 +33,7 @@ export async function GET(request: NextRequest) {
         { error: 'User account no longer exists.' },
         { status: 401 }
       );
-      response.cookies.set(SESSION_COOKIE_NAME, '', {
-        httpOnly: true,
-        sameSite: 'lax',
-        path: '/',
-        maxAge: 0,
-        expires: new Date(0),
-        secure: process.env.NODE_ENV === 'production',
-      });
+      response.cookies.set(SESSION_COOKIE_NAME, '', getRequestClearCookieOptions(request));
       return response;
     }
 

@@ -16,7 +16,7 @@ import { supabase } from '@/lib/db';
 import { decryptSecret } from '@/lib/crypto';
 import { calculateFixedDeposit, parseDateUTC, CompoundingFrequency } from '@/lib/financial';
 import { dispatchWebhookAlert } from '@/lib/webhook';
-import { sendMaturityEmail } from '@/lib/email';
+import { sendMaturityDigestEmail, type MaturityEmailItem } from '@/lib/email';
 import { sendTelegramMaturityAlert } from '@/lib/telegram';
 
 // Re-export webhook alert dispatcher for Interface Contract 5 compliance
@@ -179,8 +179,35 @@ export async function scanMaturityAlertsForUser(
 
   let notificationsCreated = 0;
   let webhooksDispatched = 0;
+  let userSettingsLoaded = false;
+  let cachedUserSettings: any = null;
+  let recipientUser: { email?: string | null; name?: string | null } | null = null;
+  const pendingEmailDeposits: MaturityEmailItem[] = [];
+
+  const getUserSettings = async () => {
+    if (userSettingsLoaded) return cachedUserSettings;
+    userSettingsLoaded = true;
+    const { data: rawUserSettings } = await supabase
+      .from('user_settings')
+      .select('*')
+      .eq('userId', userId)
+      .maybeSingle();
+
+    cachedUserSettings = rawUserSettings
+      ? {
+          ...rawUserSettings,
+          smtpPassword: decryptSecret(rawUserSettings.smtpPassword),
+          telegramBotToken: decryptSecret(rawUserSettings.telegramBotToken),
+        }
+      : null;
+    return cachedUserSettings;
+  };
 
   for (const deposit of deposits) {
+    if (!recipientUser && deposit.user) {
+      recipientUser = deposit.user;
+    }
+
     // 3. Calculate dynamic metrics with reference financial engine
     const metrics = calculateFixedDeposit({
       principal: deposit.principalAmount,
@@ -263,21 +290,9 @@ export async function scanMaturityAlertsForUser(
       }
     }
 
-    // 9. Dispatch User-Configured Email & Telegram Alerts (Non-blocking)
+    // 9. Queue Email Digest Item & Dispatch Telegram Alert (Non-blocking)
     try {
-      const { data: rawUserSettings } = await supabase
-        .from('user_settings')
-        .select('*')
-        .eq('userId', deposit.userId)
-        .maybeSingle();
-
-      const userSettings = rawUserSettings
-        ? {
-            ...rawUserSettings,
-            smtpPassword: decryptSecret(rawUserSettings.smtpPassword),
-            telegramBotToken: decryptSecret(rawUserSettings.telegramBotToken),
-          }
-        : null;
+      const userSettings = await getUserSettings();
 
       if (userSettings) {
         const shouldSendForThreshold =
@@ -293,44 +308,30 @@ export async function scanMaturityAlertsForUser(
           timeZone: 'UTC',
         });
 
-        // Email Alert
-        if (shouldSendForThreshold && userSettings.emailAlertsEnabled && (userSettings.smtpPassword || userSettings.emailProvider === 'resend')) {
-          const recipientEmail = userSettings.emailTo || deposit.user?.email;
-          const isResend = userSettings.emailProvider === 'resend';
-          const host = isResend ? 'smtp.resend.com' : userSettings.smtpHost;
-          const port = isResend ? 465 : (userSettings.smtpPort || 587);
-          const secure = isResend ? true : userSettings.smtpSecure;
-          const user = isResend ? 'resend' : userSettings.smtpUser;
-          const from = userSettings.smtpFrom || (isResend ? undefined : userSettings.smtpUser);
-
-          if (recipientEmail && host && user && userSettings.smtpPassword && from) {
-            sendMaturityEmail(
-              {
-                provider: userSettings.emailProvider,
-                host,
-                port,
-                secure,
-                user,
-                password: userSettings.smtpPassword,
-                from,
-              },
-              {
-                to: recipientEmail,
-                recipientName: deposit.user?.name || undefined,
-                bankName: deposit.bankName,
-                accountNumber: deposit.accountNumber,
-                principalAmount: deposit.principalAmount,
-                maturityAmount: metrics.maturityAmount,
-                maturityDate: maturityDateStr,
-                daysRemaining,
-                eventType: classification.type,
-              }
-            ).catch((err) => console.error('[Email Notification Error]:', err));
-          }
+        // Queue into single consolidated email digest for this user
+        if (
+          shouldSendForThreshold &&
+          userSettings.emailAlertsEnabled &&
+          (userSettings.smtpPassword || userSettings.emailProvider === 'resend')
+        ) {
+          pendingEmailDeposits.push({
+            bankName: deposit.bankName,
+            accountNumber: deposit.accountNumber,
+            principalAmount: deposit.principalAmount,
+            maturityAmount: metrics.maturityAmount,
+            maturityDate: maturityDateStr,
+            daysRemaining,
+            eventType: classification.type,
+          });
         }
 
         // Telegram Alert
-        if (shouldSendForThreshold && userSettings.telegramAlertsEnabled && userSettings.telegramBotToken && userSettings.telegramChatId) {
+        if (
+          shouldSendForThreshold &&
+          userSettings.telegramAlertsEnabled &&
+          userSettings.telegramBotToken &&
+          userSettings.telegramChatId
+        ) {
           sendTelegramMaturityAlert(
             {
               botToken: userSettings.telegramBotToken,
@@ -351,6 +352,44 @@ export async function scanMaturityAlertsForUser(
     } catch (notificationDispatchErr) {
       // Non-blocking: keep processing deposits even if an alert channel errors
       console.warn('[Notification Multi-Channel Dispatch Warning]:', notificationDispatchErr);
+    }
+  }
+
+  // 10. Dispatch ONE consolidated email digest covering all qualifying deposits for this user
+  if (pendingEmailDeposits.length > 0 && cachedUserSettings) {
+    try {
+      const userSettings = cachedUserSettings;
+      const recipientEmail = userSettings.emailTo || recipientUser?.email;
+      const isResend = userSettings.emailProvider === 'resend';
+      const host = isResend ? 'smtp.resend.com' : userSettings.smtpHost;
+      const port = isResend ? 465 : (userSettings.smtpPort || 587);
+      const secure = isResend ? true : userSettings.smtpSecure;
+      const smtpUser = isResend ? 'resend' : userSettings.smtpUser;
+      const from = userSettings.smtpFrom || (isResend ? undefined : userSettings.smtpUser);
+
+      if (recipientEmail && host && smtpUser && userSettings.smtpPassword && from) {
+        const emailResult = await sendMaturityDigestEmail(
+          {
+            provider: userSettings.emailProvider,
+            host,
+            port,
+            secure,
+            user: smtpUser,
+            password: userSettings.smtpPassword,
+            from,
+          },
+          {
+            to: recipientEmail,
+            recipientName: recipientUser?.name || undefined,
+            deposits: pendingEmailDeposits,
+          }
+        );
+        if (!emailResult.success) {
+          console.error('[Email Notification Error]:', emailResult.error);
+        }
+      }
+    } catch (err) {
+      console.error('[Email Notification Error]:', err);
     }
   }
 

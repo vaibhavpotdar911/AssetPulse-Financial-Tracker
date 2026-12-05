@@ -6,7 +6,7 @@ import {
   hashPassword,
   createSessionToken,
   SESSION_COOKIE_NAME,
-  SESSION_COOKIE_OPTIONS,
+  getRequestSessionCookieOptions,
 } from '@/lib/auth';
 
 export const runtime = 'nodejs';
@@ -16,6 +16,13 @@ const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export async function POST(request: NextRequest) {
   try {
+    if (process.env.ALLOW_REGISTRATION === 'false') {
+      return NextResponse.json(
+        { error: 'Public registration is disabled on this server.' },
+        { status: 403 }
+      );
+    }
+
     const clientIp =
       request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
       request.headers.get('x-real-ip') ||
@@ -96,6 +103,17 @@ export async function POST(request: NextRequest) {
       throw new Error(createErr?.message || 'Failed to create user');
     }
 
+    // Best-effort initialize default per-user notification settings
+    try {
+      await supabase.from('user_settings').insert({
+        id: crypto.randomUUID(),
+        userId: newUser.id,
+        emailTo: newUser.email,
+      });
+    } catch {
+      // Lazy creation fallback in /api/settings/notifications handles this if skipped
+    }
+
     // 6. Generate session token
     const token = await createSessionToken({
       id: newUser.id,
@@ -121,7 +139,7 @@ export async function POST(request: NextRequest) {
     );
 
     // 8. Set session cookie
-    response.cookies.set(SESSION_COOKIE_NAME, token, SESSION_COOKIE_OPTIONS);
+    response.cookies.set(SESSION_COOKIE_NAME, token, getRequestSessionCookieOptions(request));
 
     return response;
   } catch (error: any) {

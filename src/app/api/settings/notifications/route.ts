@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/lib/db';
 import { encryptSecret, decryptSecret } from '@/lib/crypto';
 import { withAuth } from '@/lib/session';
-import { verifyEmailConnection, sendMaturityEmail } from '@/lib/email';
+import { verifyEmailConnection, sendMaturityDigestEmail } from '@/lib/email';
 import { verifyTelegramCredentials, sendTelegramMaturityAlert } from '@/lib/telegram';
 
 export const runtime = 'nodejs';
@@ -172,11 +172,13 @@ export const POST = withAuth(async (request: NextRequest, { user }) => {
         );
       }
 
+      const secure = isResend ? true : Boolean(body.smtpSecure ?? existingSettings?.smtpSecure);
+
       // 1. Verify connection
       const verifyRes = await verifyEmailConnection({
         host,
         port,
-        secure: Boolean(body.smtpSecure ?? existingSettings?.smtpSecure),
+        secure,
         user: userParam,
         password,
         from,
@@ -186,12 +188,14 @@ export const POST = withAuth(async (request: NextRequest, { user }) => {
         return NextResponse.json({ success: false, error: verifyRes.error }, { status: 400 });
       }
 
-      // 2. Dispatch a sample test email
-      const sendRes = await sendMaturityEmail(
+      // 2. Dispatch a sample consolidated multi-deposit test email
+      const todayLabel = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+      const upcomingLabel = new Date(Date.now() + 5 * 86400000).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+      const sendRes = await sendMaturityDigestEmail(
         {
           host,
           port,
-          secure: Boolean(body.smtpSecure ?? existingSettings?.smtpSecure),
+          secure,
           user: userParam,
           password,
           from,
@@ -199,14 +203,27 @@ export const POST = withAuth(async (request: NextRequest, { user }) => {
         {
           to,
           recipientName: user.name || 'AssetPulse User',
-          bankName: 'HDFC Bank (Sample Test)',
-          accountNumber: 'FD-SAMPLE-9901',
-          principalAmount: 100000,
-          maturityAmount: 107500,
-          maturityDate: new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }),
-          daysRemaining: 0,
-          eventType: 'MATURED_TODAY',
           currencySymbol: '₹',
+          deposits: [
+            {
+              bankName: 'HDFC Bank (Sample Test)',
+              accountNumber: 'FD-SAMPLE-9901',
+              principalAmount: 100000,
+              maturityAmount: 107500,
+              maturityDate: todayLabel,
+              daysRemaining: 0,
+              eventType: 'MATURED_TODAY',
+            },
+            {
+              bankName: 'State Bank of India (Sample Test)',
+              accountNumber: 'FD-SAMPLE-4412',
+              principalAmount: 250000,
+              maturityAmount: 267800,
+              maturityDate: upcomingLabel,
+              daysRemaining: 5,
+              eventType: 'MATURING_7_DAYS',
+            },
+          ],
         }
       );
 
@@ -223,7 +240,7 @@ export const POST = withAuth(async (request: NextRequest, { user }) => {
     if (action === 'test-telegram') {
       const botToken = (body.telegramBotToken && body.telegramBotToken !== '••••••••')
         ? body.telegramBotToken.trim()
-        : existingSettings?.telegramBotToken;
+        : decryptSecret(existingSettings?.telegramBotToken);
       const chatId = body.telegramChatId?.trim() || existingSettings?.telegramChatId;
 
       if (!botToken || !chatId) {
