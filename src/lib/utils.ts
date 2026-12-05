@@ -39,3 +39,23 @@ export function formatDate(date: string | Date): string {
     day: 'numeric',
   }).format(d);
 }
+
+/**
+ * Formats a date input (ISO string, YYYY-MM-DD, or Date) as a local YYYY-MM-DD string.
+ * Prevents UTC conversion from shifting midnight-local timestamps back by one day.
+ */
+export function toLocalYMD(dateInput: string | Date | null | undefined): string {
+  if (!dateInput) return '';
+  if (typeof dateInput === 'string') {
+    const trimmed = dateInput.trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+      return trimmed;
+    }
+  }
+  const d = typeof dateInput === 'string' ? new Date(dateInput) : dateInput;
+  if (!(d instanceof Date) || isNaN(d.getTime())) return '';
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}

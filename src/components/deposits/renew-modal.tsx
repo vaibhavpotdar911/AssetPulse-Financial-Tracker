@@ -24,6 +24,7 @@ import {
 import { Select, SelectOption } from '@/components/ui/select';
 import { DatePicker } from '@/components/ui/date-picker';
 import { useCurrency } from '@/components/providers/currency-provider';
+import { toLocalYMD } from '@/lib/utils';
 
 interface RenewModalProps {
   isOpen: boolean;
@@ -87,17 +88,16 @@ export function RenewModal({ isOpen, onClose, onSuccess, deposit }: RenewModalPr
       setAnnualRate(deposit.annualRate !== undefined ? deposit.annualRate : '');
       setCompoundingFrequency(deposit.compoundingFrequency || 'AT_MATURITY');
 
-      // Start date: defaults to the previous maturity date, or today if that was in the past
-      let defaultStart = new Date().toISOString().split('T')[0];
-      if (deposit.maturityDate) {
-        const matStr = new Date(deposit.maturityDate).toISOString().split('T')[0];
-        defaultStart = matStr;
-      }
+      // Start date: defaults to the previous maturity date in local calendar time, or today
+      const defaultStart = deposit.maturityDate
+        ? toLocalYMD(deposit.maturityDate)
+        : toLocalYMD(new Date());
       setStartDate(defaultStart);
 
       // Default tenure: mirror previous tenure if available, otherwise 1 Year
       if (deposit.startDate && deposit.maturityDate) {
-        const breakdown = calculateTenureBreakdown(deposit.startDate, deposit.maturityDate);
+        const prevStartStr = toLocalYMD(deposit.startDate);
+        const breakdown = calculateTenureBreakdown(prevStartStr, defaultStart);
         setTenureYears(breakdown.years || '');
         setTenureMonths(breakdown.months || '');
         setTenureDays(breakdown.days || '');

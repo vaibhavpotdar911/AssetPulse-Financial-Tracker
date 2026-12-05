@@ -13,6 +13,7 @@ import { InstitutionSelect } from '@/components/ui/institution-select';
 import { Select, SelectOption } from '@/components/ui/select';
 import { DatePicker } from '@/components/ui/date-picker';
 import { useCurrency } from '@/components/providers/currency-provider';
+import { toLocalYMD } from '@/lib/utils';
 
 interface DepositModalProps {
   isOpen: boolean;
@@ -75,8 +76,8 @@ export function DepositModal({ isOpen, onClose, onSuccess, deposit }: DepositMod
       setPrincipal(p);
       setAnnualRate(deposit.annualRate !== undefined ? deposit.annualRate : '');
       setCompoundingFrequency(deposit.compoundingFrequency || 'AT_MATURITY');
-      const s = deposit.startDate ? new Date(deposit.startDate).toISOString().split('T')[0] : '';
-      const m = deposit.maturityDate ? new Date(deposit.maturityDate).toISOString().split('T')[0] : '';
+      const s = toLocalYMD(deposit.startDate);
+      const m = toLocalYMD(deposit.maturityDate);
       setStartDate(s);
       setMaturityDate(m);
       if (s && m) {
@@ -100,7 +101,7 @@ export function DepositModal({ isOpen, onClose, onSuccess, deposit }: DepositMod
       setPrincipal('');
       setAnnualRate('');
       setCompoundingFrequency('AT_MATURITY');
-      const today = new Date().toISOString().split('T')[0];
+      const today = toLocalYMD(new Date());
       setStartDate(today);
       setTenureYears('');
       setTenureMonths('');
