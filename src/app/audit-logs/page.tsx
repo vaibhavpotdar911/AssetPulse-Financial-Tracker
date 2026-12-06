@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { DashboardNav } from '@/components/dashboard/dashboard-nav';
 import { DiffInspector } from '@/components/audit/diff-inspector';
 import { DepositFlowModal } from '@/components/deposits/deposit-flow-modal';
@@ -39,6 +39,7 @@ export default function AuditLogsPage() {
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [expandedLogId, setExpandedLogId] = useState<string | null>(null);
+  const [groupByAccount, setGroupByAccount] = useState(true);
   const [flowTarget, setFlowTarget] = useState<{ depositId?: string | null; accountNumber: string; bankName: string } | null>(null);
   const [rollbackDeposit, setRollbackDeposit] = useState<any | null>(null);
   const [renewingDeposit, setRenewingDeposit] = useState<any | null>(null);
@@ -85,7 +86,55 @@ export default function AuditLogsPage() {
 
   useEffect(() => {
     fetchLogs();
+    return () => {
+      // no-op
+    };
   }, [fetchLogs]);
+
+  // Group logs by (bankName, accountNumber) so each account shows a single latest row
+  const displayedRows = useMemo(() => {
+    if (!groupByAccount) {
+      return logs.map((log) => ({
+        key: log.id,
+        latest: log,
+        history: [log],
+        totalRealizedInterest:
+          log.realizedInterest !== null && log.realizedInterest !== undefined
+            ? Number(log.realizedInterest)
+            : null,
+      }));
+    }
+
+    const groups = new Map<
+      string,
+      { key: string; latest: any; history: any[]; totalRealizedInterest: number | null }
+    >();
+
+    for (const log of logs) {
+      const key = `${String(log.bankName || '').trim().toLowerCase()}::${String(log.accountNumber || '').trim().toLowerCase()}`;
+      const existing = groups.get(key);
+      const interest =
+        log.realizedInterest !== null && log.realizedInterest !== undefined
+          ? Number(log.realizedInterest)
+          : null;
+
+      if (!existing) {
+        groups.set(key, {
+          key,
+          latest: log,
+          history: [log],
+          totalRealizedInterest: interest,
+        });
+      } else {
+        existing.history.push(log);
+        if (interest !== null) {
+          existing.totalRealizedInterest = (existing.totalRealizedInterest ?? 0) + interest;
+        }
+      }
+    }
+
+    return Array.from(groups.values());
+  }, [logs, groupByAccount]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -179,6 +228,19 @@ export default function AuditLogsPage() {
               </div>
             </div>
 
+            <button
+              type="button"
+              onClick={() => setGroupByAccount(!groupByAccount)}
+              className={`px-3 py-2 rounded-xl text-xs font-semibold border transition-colors ${
+                groupByAccount
+                  ? 'bg-emerald-500/10 border-emerald-500/40 text-brand-emerald-700 dark:text-brand-emerald-300'
+                  : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+              }`}
+              title="Show one row per account number (latest state) or all raw events"
+            >
+              {groupByAccount ? '1 Row / Account' : 'All Events'}
+            </button>
+
             {(startDate || endDate || bankQuery || actionFilter !== 'ALL') && (
               <button
                 type="button"
@@ -225,10 +287,12 @@ export default function AuditLogsPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200/60 dark:divide-slate-800/60">
-                  {logs.map((log) => {
-                    const isExpanded = expandedLogId === log.id;
+                  {displayedRows.map((row) => {
+                    const log = row.latest;
+                    const isExpanded = expandedLogId === row.key;
+                    const eventCount = row.history.length;
                     return (
-                      <React.Fragment key={log.id}>
+                      <React.Fragment key={row.key}>
                         <tr
                           className={`hover:bg-slate-50/50 dark:hover:bg-slate-800/30 transition-colors ${
                             isExpanded ? 'bg-slate-50/80 dark:bg-slate-900/80' : ''
@@ -239,13 +303,20 @@ export default function AuditLogsPage() {
                           </td>
 
                           <td className="py-3.5 px-4">
-                            <span
-                              className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wider border ${getActionBadge(
-                                log.action
-                              )}`}
-                            >
-                              {log.action}
-                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wider border ${getActionBadge(
+                                  log.action
+                                )}`}
+                              >
+                                {log.action}
+                              </span>
+                              {groupByAccount && eventCount > 1 && (
+                                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                                  {eventCount} events
+                                </span>
+                              )}
+                            </div>
                           </td>
 
                           <td className="py-3.5 px-4">
@@ -262,9 +333,9 @@ export default function AuditLogsPage() {
                           </td>
 
                           <td className="py-3.5 px-4 font-mono">
-                            {log.realizedInterest !== null && log.realizedInterest !== undefined ? (
+                            {row.totalRealizedInterest !== null ? (
                               <span className="text-brand-emerald-600 dark:text-brand-emerald-400 font-semibold">
-                                +{formatAmount(Number(log.realizedInterest))}
+                                +{formatAmount(row.totalRealizedInterest)}
                               </span>
                             ) : (
                               <span className="text-slate-400">—</span>
@@ -311,7 +382,7 @@ export default function AuditLogsPage() {
                                 </button>
                               )}
                               <button
-                                onClick={() => setExpandedLogId(isExpanded ? null : log.id)}
+                                onClick={() => setExpandedLogId(isExpanded ? null : row.key)}
                                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 transition-colors"
                               >
                                 <span>{isExpanded ? 'Collapse' : 'Inspect'}</span>
@@ -321,11 +392,58 @@ export default function AuditLogsPage() {
                           </td>
                         </tr>
 
-                        {/* Expanded Interactive Diff / Snapshot Inspector */}
+                        {/* Expanded Interactive Diff / Snapshot Inspector + Prior History */}
                         {isExpanded && (
                           <tr>
-                            <td colSpan={7} className="p-4 bg-slate-950/80">
+                            <td colSpan={7} className="p-4 bg-slate-950/80 space-y-4">
                               <DiffInspector log={log} />
+                              {groupByAccount && row.history.length > 1 && (
+                                <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3 space-y-2">
+                                  <div className="flex items-center justify-between">
+                                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                                      Prior Events for #{log.accountNumber} ({row.history.length - 1})
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setFlowTarget({
+                                          depositId: log.depositId,
+                                          accountNumber: log.accountNumber,
+                                          bankName: log.bankName,
+                                        })
+                                      }
+                                      className="text-[11px] font-semibold text-indigo-400 hover:text-indigo-300"
+                                    >
+                                      Open Full Visual Flow →
+                                    </button>
+                                  </div>
+                                  <div className="divide-y divide-slate-800/80">
+                                    {row.history.slice(1).map((prev: any) => (
+                                      <div key={prev.id} className="py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                                        <div className="flex items-center gap-2">
+                                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${getActionBadge(prev.action)}`}>
+                                            {prev.action}
+                                          </span>
+                                          <span className="font-mono text-slate-400">
+                                            {new Date(prev.createdAt).toLocaleString()}
+                                          </span>
+                                          <span className="text-slate-300">
+                                            Principal: {formatAmount(prev.principalAmount)}
+                                          </span>
+                                          {prev.realizedInterest !== null && prev.realizedInterest !== undefined && (
+                                            <span className="text-emerald-400 font-mono">
+                                              +{formatAmount(Number(prev.realizedInterest))}
+                                            </span>
+                                          )}
+                                        </div>
+                                        {prev.notes && (
+                                          <span className="text-slate-400 truncate max-w-md">{prev.notes}</span>
+                                        )}
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
                             </td>
                           </tr>
                         )}
