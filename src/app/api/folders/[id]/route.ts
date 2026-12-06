@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/lib/db';
 import { withAuth, stripTenantFields } from '@/lib/session';
-import { VALID_FOLDER_COLORS, VALID_FOLDER_ICONS } from '../route';
+import { VALID_FOLDER_COLORS, VALID_FOLDER_ICONS } from '@/lib/folder-constants';
 
 export const dynamic = 'force-dynamic';
 
