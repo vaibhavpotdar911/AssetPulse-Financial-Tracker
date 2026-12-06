@@ -117,12 +117,17 @@ export const GET = withAuth(async (request: NextRequest, { user }) => {
       }
     }
 
+    const tDbStart = Date.now();
     const { data: rawDeposits, error: depErr } = await query.order(orderField, { ascending: orderAsc });
+    const dbMs = Date.now() - tDbStart;
     if (depErr) throw new Error(depErr.message);
 
     const enrichedDeposits = (rawDeposits || []).map(enrichDeposit);
 
-    return NextResponse.json(enrichedDeposits, { status: 200 });
+    return NextResponse.json(enrichedDeposits, {
+      status: 200,
+      headers: { 'Server-Timing': `db;dur=${dbMs}` },
+    });
   } catch (error: any) {
     console.error('[API /api/deposits GET] Internal Error:', error);
     return NextResponse.json(

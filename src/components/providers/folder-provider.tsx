@@ -53,6 +53,7 @@ export function FolderProvider({ children }: { children: React.ReactNode }) {
     totalPrincipal: 0,
   });
   const [activeFolderId, setActiveFolderIdState] = useState<string>('uncategorized');
+  const [ready, setReady] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
 
   const setActiveFolderId = useCallback((id: string) => {
@@ -114,7 +115,18 @@ export function FolderProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    refreshFolders();
+    // Hydrate saved folder immediately on client mount so pages can fetch deposits
+    // in parallel with /api/folders instead of waiting in a waterfall.
+    try {
+      const stored = localStorage.getItem(STORAGE_KEY);
+      if (stored) {
+        setActiveFolderIdState(stored);
+        setReady(true);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    refreshFolders().finally(() => setReady(true));
   }, [refreshFolders]);
 
   const activeFolder = folders.find((f) => f.id === activeFolderId) || null;
@@ -126,7 +138,7 @@ export function FolderProvider({ children }: { children: React.ReactNode }) {
         uncategorized,
         activeFolderId,
         activeFolder,
-        loading,
+        loading: !ready && loading,
         setActiveFolderId,
         refreshFolders,
       }}

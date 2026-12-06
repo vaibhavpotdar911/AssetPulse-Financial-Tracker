@@ -14,6 +14,7 @@ export const dynamic = 'force-dynamic';
  */
 export const GET = withAuth(async (_request: NextRequest, { user }) => {
   try {
+    const tDbStart = Date.now();
     const [{ data: folders, error: foldersErr }, { data: deposits, error: depErr }] =
       await Promise.all([
         supabase
@@ -27,6 +28,7 @@ export const GET = withAuth(async (_request: NextRequest, { user }) => {
           .select('id, folderId, status, principalAmount')
           .eq('userId', user.id),
       ]);
+    const dbMs = Date.now() - tDbStart;
 
     if (foldersErr) throw new Error(foldersErr.message);
     if (depErr) throw new Error(depErr.message);
@@ -85,7 +87,10 @@ export const GET = withAuth(async (_request: NextRequest, { user }) => {
         folders: enrichedFolders,
         uncategorized,
       },
-      { status: 200 }
+      {
+        status: 200,
+        headers: { 'Server-Timing': `db;dur=${dbMs}` },
+      }
     );
   } catch (error: any) {
     console.error('[API /api/folders GET] Internal Error:', error);

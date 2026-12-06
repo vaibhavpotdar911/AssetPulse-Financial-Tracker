@@ -140,14 +140,42 @@ export function NotificationCenter() {
     }
   }, []);
 
+  // Fetch lightweight unread count on mount & polling; load full list when panel opens
+  const fetchUnreadCount = useCallback(async () => {
+    try {
+      const res = await fetch('/api/notifications/unread-count', {
+        cache: 'no-store',
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (typeof data.unreadCount === 'number') {
+          setUnreadCount(data.unreadCount);
+        }
+      }
+    } catch {
+      // Ignore transient polling errors
+    }
+  }, []);
+
   // Initial load and periodic liveness polling (every 45s)
   useEffect(() => {
-    fetchNotifications(true);
+    fetchUnreadCount();
     const interval = setInterval(() => {
-      fetchNotifications(false);
+      if (isOpen) {
+        fetchNotifications(false);
+      } else {
+        fetchUnreadCount();
+      }
     }, 45000);
     return () => clearInterval(interval);
-  }, [fetchNotifications]);
+  }, [fetchUnreadCount, fetchNotifications, isOpen]);
+
+  // Fetch full notification list only when panel is opened
+  useEffect(() => {
+    if (isOpen) {
+      fetchNotifications(notifications.length === 0);
+    }
+  }, [isOpen]);
 
   // Handle outside click & escape key
   useEffect(() => {

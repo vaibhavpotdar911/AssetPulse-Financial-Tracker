@@ -6,11 +6,13 @@
  */
 
 import dns from 'node:dns';
+import net from 'node:net';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
-// Prevent Node.js/undici IPv6 DNS fallback stalls in k3s/Alpine containers without IPv6 egress
+// Prevent Node.js/undici IPv6 DNS & Happy Eyeballs fallback stalls in k3s/Alpine containers
 try {
   dns.setDefaultResultOrder('ipv4first');
+  net.setDefaultAutoSelectFamily(false);
 } catch {
   // Ignore in non-Node runtimes
 }
