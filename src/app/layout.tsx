@@ -21,8 +21,8 @@ export const metadata: Metadata = {
   title: 'AssetPulse | Personal Financial Asset & Fixed Deposit Tracker',
   description: 'Open-source personal financial asset tracking platform specializing in Fixed Deposits, automated compounding, audit ledgers, and dual SQLite/MySQL engines.',
   icons: {
-    icon: '/favicon.ico',
-    shortcut: '/favicon.ico',
+    icon: '/logo.svg',
+    shortcut: '/logo.svg',
     apple: '/logo.jpg',
   },
 };
