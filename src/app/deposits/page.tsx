@@ -6,6 +6,7 @@ import { DepositModal } from '@/components/deposits/deposit-modal';
 import { DispositionModal } from '@/components/deposits/disposition-modal';
 import { RenewModal } from '@/components/deposits/renew-modal';
 import { RollbackModal } from '@/components/deposits/rollback-modal';
+import { DepositFlowModal } from '@/components/deposits/deposit-flow-modal';
 import { Select } from '@/components/ui/select';
 import { useCurrency } from '@/components/providers/currency-provider';
 import { useFolders } from '@/components/providers/folder-provider';
@@ -26,6 +27,7 @@ import {
   SlidersHorizontal,
   X,
   FolderInput,
+  GitBranch,
 } from 'lucide-react';
 
 export default function DepositsPage() {
@@ -53,6 +55,7 @@ export default function DepositsPage() {
   const [closingDeposit, setClosingDeposit] = useState<any | null>(null);
   const [renewingDeposit, setRenewingDeposit] = useState<any | null>(null);
   const [rollbackDeposit, setRollbackDeposit] = useState<any | null>(null);
+  const [flowTarget, setFlowTarget] = useState<{ depositId: string; accountNumber: string; bankName: string } | null>(null);
 
   const fetchDeposits = async () => {
     try {
@@ -130,10 +133,9 @@ export default function DepositsPage() {
   ], [uniqueBanks]);
 
   const statusOptions = [
-    { value: 'ALL', label: 'All Statuses' },
+    { value: 'ALL', label: 'All Active & Matured' },
     { value: 'ACTIVE', label: 'Active Deposits' },
-    { value: 'CLOSED', label: 'Closed' },
-    { value: 'LIQUIDATED', label: 'Liquidated' },
+    { value: 'MATURED', label: 'Matured (Pending Renewal)' },
   ];
 
   const horizonOptions = [
@@ -218,6 +220,9 @@ export default function DepositsPage() {
   // Client-side filtering & sorting
   const filteredDeposits = useMemo(() => {
     return deposits.filter((d) => {
+      // Closed & Liquidated deposits are only accessible from the Audit Ledger
+      if (d.status === 'CLOSED' || d.status === 'LIQUIDATED') return false;
+
       // 1. Status Filter
       if (statusFilter !== 'ALL' && d.status !== statusFilter) return false;
 
@@ -683,6 +688,20 @@ export default function DepositsPage() {
                     {!isClosed ? (
                       <>
                         <button
+                          onClick={() =>
+                            setFlowTarget({
+                              depositId: fd.id,
+                              accountNumber: fd.accountNumber,
+                              bankName: fd.bankName,
+                            })
+                          }
+                          className="flex items-center gap-1 text-slate-600 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors"
+                          title="View multi-year lifecycle flow"
+                        >
+                          <GitBranch className="h-3.5 w-3.5" />
+                          <span>Flow</span>
+                        </button>
+                        <button
                           onClick={() => {
                             setEditingDeposit(fd);
                             setIsModalOpen(true);
@@ -850,6 +869,20 @@ export default function DepositsPage() {
                           {!isClosed ? (
                             <div className="flex items-center justify-end gap-2">
                               <button
+                                onClick={() =>
+                                  setFlowTarget({
+                                    depositId: fd.id,
+                                    accountNumber: fd.accountNumber,
+                                    bankName: fd.bankName,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 px-2 py-1 rounded hover:bg-indigo-50 dark:hover:bg-indigo-950/30 transition-colors"
+                                title="View multi-year lifecycle flow"
+                              >
+                                <GitBranch className="h-3.5 w-3.5" />
+                                <span>Flow</span>
+                              </button>
+                              <button
                                 onClick={() => {
                                   setEditingDeposit(fd);
                                   setIsModalOpen(true);
@@ -936,6 +969,14 @@ export default function DepositsPage() {
         onSuccess={handleDepositMutationSuccess}
         deposit={rollbackDeposit}
         onRenew={(dep) => setRenewingDeposit(dep)}
+      />
+
+      <DepositFlowModal
+        isOpen={Boolean(flowTarget)}
+        onClose={() => setFlowTarget(null)}
+        depositId={flowTarget?.depositId}
+        accountNumber={flowTarget?.accountNumber}
+        bankName={flowTarget?.bankName}
       />
     </div>
   );

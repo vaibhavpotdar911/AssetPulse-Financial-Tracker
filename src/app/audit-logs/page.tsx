@@ -3,6 +3,9 @@
 import React, { useState, useEffect } from 'react';
 import { DashboardNav } from '@/components/dashboard/dashboard-nav';
 import { DiffInspector } from '@/components/audit/diff-inspector';
+import { DepositFlowModal } from '@/components/deposits/deposit-flow-modal';
+import { RollbackModal } from '@/components/deposits/rollback-modal';
+import { RenewModal } from '@/components/deposits/renew-modal';
 import { Select } from '@/components/ui/select';
 import { DatePicker } from '@/components/ui/date-picker';
 import { useCurrency } from '@/components/providers/currency-provider';
@@ -13,6 +16,8 @@ import {
   ChevronDown,
   ChevronUp,
   Loader2,
+  GitBranch,
+  RotateCcw,
 } from 'lucide-react';
 
 const ACTION_FILTER_OPTIONS = [
@@ -34,6 +39,28 @@ export default function AuditLogsPage() {
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [expandedLogId, setExpandedLogId] = useState<string | null>(null);
+  const [flowTarget, setFlowTarget] = useState<{ depositId?: string | null; accountNumber: string; bankName: string } | null>(null);
+  const [rollbackDeposit, setRollbackDeposit] = useState<any | null>(null);
+  const [renewingDeposit, setRenewingDeposit] = useState<any | null>(null);
+  const [loadingRollbackId, setLoadingRollbackId] = useState<string | null>(null);
+
+  const handleOpenRollback = async (log: any) => {
+    if (!log.depositId) return;
+    setLoadingRollbackId(log.id);
+    try {
+      const res = await fetch(`/api/deposits/${log.depositId}`);
+      if (res.ok) {
+        const dep = await res.json();
+        if (dep.status === 'CLOSED' || dep.status === 'LIQUIDATED') {
+          setRollbackDeposit(dep);
+        } else {
+          alert(`This deposit is currently ${dep.status} and cannot be rolled back.`);
+        }
+      }
+    } finally {
+      setLoadingRollbackId(null);
+    }
+  };
 
   const fetchLogs = React.useCallback(async () => {
     setLoading(true);
@@ -255,13 +282,42 @@ export default function AuditLogsPage() {
                           </td>
 
                           <td className="py-3.5 px-4 text-right">
-                            <button
-                              onClick={() => setExpandedLogId(isExpanded ? null : log.id)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 transition-colors"
-                            >
-                              <span>{isExpanded ? 'Collapse' : 'Inspect'}</span>
-                              {isExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-                            </button>
+                            <div className="inline-flex items-center justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setFlowTarget({
+                                    depositId: log.depositId,
+                                    accountNumber: log.accountNumber,
+                                    bankName: log.bankName,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 transition-colors"
+                                title="View multi-year FD flow diagram"
+                              >
+                                <GitBranch className="h-3.5 w-3.5" />
+                                <span>Flow</span>
+                              </button>
+                              {(log.action === 'CLOSED' || log.action === 'LIQUIDATED') && log.depositId && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenRollback(log)}
+                                  disabled={loadingRollbackId === log.id}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-purple-500/10 hover:bg-purple-500/20 text-purple-600 dark:text-purple-400 transition-colors disabled:opacity-50"
+                                  title="Rollback closed deposit back to active/matured"
+                                >
+                                  <RotateCcw className="h-3.5 w-3.5" />
+                                  <span>{loadingRollbackId === log.id ? '...' : 'Rollback'}</span>
+                                </button>
+                              )}
+                              <button
+                                onClick={() => setExpandedLogId(isExpanded ? null : log.id)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 transition-colors"
+                              >
+                                <span>{isExpanded ? 'Collapse' : 'Inspect'}</span>
+                                {isExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                              </button>
+                            </div>
                           </td>
                         </tr>
 
@@ -282,6 +338,29 @@ export default function AuditLogsPage() {
           )}
         </div>
       </main>
+
+      <DepositFlowModal
+        isOpen={Boolean(flowTarget)}
+        onClose={() => setFlowTarget(null)}
+        depositId={flowTarget?.depositId}
+        accountNumber={flowTarget?.accountNumber}
+        bankName={flowTarget?.bankName}
+      />
+
+      <RollbackModal
+        isOpen={Boolean(rollbackDeposit)}
+        onClose={() => setRollbackDeposit(null)}
+        onSuccess={fetchLogs}
+        deposit={rollbackDeposit}
+        onRenew={(dep) => setRenewingDeposit(dep)}
+      />
+
+      <RenewModal
+        isOpen={Boolean(renewingDeposit)}
+        onClose={() => setRenewingDeposit(null)}
+        onSuccess={fetchLogs}
+        deposit={renewingDeposit}
+      />
     </div>
   );
 }
