@@ -172,19 +172,6 @@ export const POST = withAuth(async (request: NextRequest, { user }) => {
         ? String(rawFolderId).trim()
         : null;
 
-    if (folderId) {
-      const { data: folderExists } = await supabase
-        .from('deposit_folders')
-        .select('id')
-        .eq('id', folderId)
-        .eq('userId', user.id)
-        .maybeSingle();
-
-      if (!folderExists) {
-        return NextResponse.json({ error: 'Selected folder does not exist.' }, { status: 400 });
-      }
-    }
-
     // Validation
     if (!bankName) {
       return NextResponse.json({ error: 'Bank name is required.' }, { status: 400 });
@@ -243,48 +230,40 @@ export const POST = withAuth(async (request: NextRequest, { user }) => {
       currentDate: new Date(),
     });
 
-    // Create record in database
-    const { data: deposit, error: createErr } = await supabase
-      .from('fixed_deposits')
-      .insert({
-        id: crypto.randomUUID(),
-        userId: user.id,
-        folderId,
-        bankName,
-        accountNumber,
-        principalAmount: principal,
-        annualRate,
-        compoundingFrequency,
-        startDate: startDate.toISOString(),
-        maturityDate: maturityDate.toISOString(),
-        maturityAmount: metrics.maturityAmount,
-        totalInterestEarned: metrics.totalInterestEarned,
-        status: metrics.isMatured ? 'MATURED' : 'ACTIVE',
-        isAutoRenew,
-        notes,
-      })
-      .select('*')
-      .single();
+    // Create FD + CREATED audit log in a single atomic Postgres transaction
+    const { data: deposit, error: createErr } = await supabase.rpc(
+      'create_fixed_deposit_with_audit',
+      {
+        p_id: crypto.randomUUID(),
+        p_user_id: user.id,
+        p_folder_id: folderId,
+        p_bank_name: bankName,
+        p_account_number: accountNumber,
+        p_principal: principal,
+        p_annual_rate: annualRate,
+        p_compounding_frequency: compoundingFrequency,
+        p_start_date: startDate.toISOString(),
+        p_maturity_date: maturityDate.toISOString(),
+        p_maturity_amount: metrics.maturityAmount,
+        p_total_interest: metrics.totalInterestEarned,
+        p_status: metrics.isMatured ? 'MATURED' : 'ACTIVE',
+        p_is_auto_renew: isAutoRenew,
+        p_notes: notes,
+        p_audit_id: crypto.randomUUID(),
+        p_audit_notes: notes || 'Initial creation of fixed deposit.',
+      }
+    );
 
-    if (createErr || !deposit) {
-      throw new Error(createErr?.message || 'Failed to create deposit');
+    if (createErr) {
+      if (createErr.message?.includes('Selected folder does not exist')) {
+        return NextResponse.json({ error: 'Selected folder does not exist.' }, { status: 400 });
+      }
+      throw new Error(createErr.message || 'Failed to create deposit');
     }
 
-    // Trigger CREATED audit log
-    await recordAuditLog({
-      userId: user.id,
-      depositId: deposit.id,
-      action: 'CREATED',
-      bankName: deposit.bankName,
-      accountNumber: deposit.accountNumber,
-      principalAmount: deposit.principalAmount,
-      snapshotData: {
-        action: 'CREATED',
-        timestamp: new Date().toISOString(),
-        newState: deposit,
-      },
-      notes: notes || 'Initial creation of fixed deposit.',
-    });
+    if (!deposit) {
+      throw new Error('Failed to create deposit');
+    }
 
     const enriched = enrichDeposit(deposit);
     return NextResponse.json(enriched, { status: 201 });

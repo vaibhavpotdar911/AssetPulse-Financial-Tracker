@@ -40,18 +40,9 @@ export default function DashboardPage() {
   const [renewingDeposit, setRenewingDeposit] = useState<any | null>(null);
   const [renewingSip, setRenewingSip] = useState<any | null>(null);
 
-  const fetchDashboardData = async () => {
+  const fetchSips = async () => {
     try {
-      setLoading(true);
-      const [depRes, sipRes] = await Promise.all([
-        fetch(`/api/deposits?sortBy=maturityDate&sortOrder=asc&folderId=${encodeURIComponent(activeFolderId)}`),
-        fetch('/api/sips'),
-      ]);
-
-      if (depRes.ok) {
-        const data = await depRes.json();
-        setDeposits(data);
-      }
+      const sipRes = await fetch('/api/sips');
       if (sipRes.ok) {
         const sData = await sipRes.json();
         if (sData.success) {
@@ -61,10 +52,30 @@ export default function DashboardPage() {
       }
     } catch {
       // Offline fallback
+    }
+  };
+
+  const fetchDashboardData = async () => {
+    try {
+      setLoading(true);
+      const depRes = await fetch(
+        `/api/deposits?sortBy=maturityDate&sortOrder=asc&folderId=${encodeURIComponent(activeFolderId)}`
+      );
+
+      if (depRes.ok) {
+        const data = await depRes.json();
+        setDeposits(data);
+      }
+    } catch {
+      // Offline fallback
     } finally {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    fetchSips();
+  }, []);
 
   useEffect(() => {
     if (!foldersLoading) {
@@ -73,7 +84,7 @@ export default function DashboardPage() {
   }, [activeFolderId, foldersLoading]);
 
   const handleDepositMutationSuccess = async () => {
-    await Promise.all([fetchDashboardData(), refreshFolders()]);
+    await Promise.all([fetchDashboardData(), refreshFolders(), fetchSips()]);
   };
 
   // Overview metrics calculations

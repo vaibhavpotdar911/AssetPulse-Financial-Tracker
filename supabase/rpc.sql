@@ -1,5 +1,71 @@
 -- Atomic Postgres RPC functions for multi-step AssetPulse operations.
--- Run this in your Supabase SQL Editor to enable transactional renewals.
+-- Run this in your Supabase SQL Editor to enable transactional creations & renewals.
+
+CREATE OR REPLACE FUNCTION create_fixed_deposit_with_audit(
+  p_id TEXT,
+  p_user_id TEXT,
+  p_folder_id TEXT,
+  p_bank_name TEXT,
+  p_account_number TEXT,
+  p_principal DOUBLE PRECISION,
+  p_annual_rate DOUBLE PRECISION,
+  p_compounding_frequency TEXT,
+  p_start_date TIMESTAMPTZ,
+  p_maturity_date TIMESTAMPTZ,
+  p_maturity_amount DOUBLE PRECISION,
+  p_total_interest DOUBLE PRECISION,
+  p_status TEXT,
+  p_is_auto_renew BOOLEAN,
+  p_notes TEXT,
+  p_audit_id TEXT,
+  p_audit_notes TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  v_folder_exists BOOLEAN;
+  v_new_row fixed_deposits%ROWTYPE;
+  v_snapshot TEXT;
+BEGIN
+  IF p_folder_id IS NOT NULL THEN
+    SELECT EXISTS(
+      SELECT 1 FROM deposit_folders WHERE id = p_folder_id AND "userId" = p_user_id
+    ) INTO v_folder_exists;
+
+    IF NOT v_folder_exists THEN
+      RAISE EXCEPTION 'Selected folder does not exist';
+    END IF;
+  END IF;
+
+  INSERT INTO fixed_deposits (
+    id, "userId", "folderId", "bankName", "accountNumber", "principalAmount",
+    "annualRate", "compoundingFrequency", "startDate", "maturityDate",
+    "maturityAmount", "totalInterestEarned", status, "isAutoRenew", notes
+  ) VALUES (
+    p_id, p_user_id, p_folder_id, p_bank_name, p_account_number, p_principal,
+    p_annual_rate, p_compounding_frequency, p_start_date, p_maturity_date,
+    p_maturity_amount, p_total_interest, p_status, p_is_auto_renew, p_notes
+  )
+  RETURNING * INTO v_new_row;
+
+  v_snapshot := jsonb_build_object(
+    'action', 'CREATED',
+    'timestamp', NOW(),
+    'newState', to_jsonb(v_new_row)
+  )::TEXT;
+
+  INSERT INTO audit_logs (
+    id, "userId", "depositId", action, "bankName", "accountNumber",
+    "principalAmount", notes, "snapshotData"
+  ) VALUES (
+    p_audit_id, p_user_id, p_id, 'CREATED', p_bank_name, p_account_number,
+    p_principal, p_audit_notes, v_snapshot
+  );
+
+  RETURN to_jsonb(v_new_row);
+END;
+$$;
 
 CREATE OR REPLACE FUNCTION renew_fixed_deposit(
   p_old_id TEXT,
