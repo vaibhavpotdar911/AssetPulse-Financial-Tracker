@@ -6,6 +6,8 @@ export const dynamic = 'force-dynamic';
 
 export default function RegisterPage() {
   const allowRegistration = process.env.ALLOW_REGISTRATION !== 'false';
+  const googleClientId =
+    (process.env.GOOGLE_CLIENT_ID || process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || '').trim() || null;
 
   return (
     <Suspense
@@ -15,7 +17,10 @@ export default function RegisterPage() {
         </div>
       }
     >
-      <RegisterForm allowRegistration={allowRegistration} />
+      <RegisterForm
+        allowRegistration={allowRegistration}
+        googleClientId={googleClientId}
+      />
     </Suspense>
   );
 }

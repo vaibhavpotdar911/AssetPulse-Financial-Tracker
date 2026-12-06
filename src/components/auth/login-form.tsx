@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Logo } from '@/components/layout/logo';
+import { GoogleOneTap } from '@/components/auth/google-one-tap';
 import {
   Mail,
   Lock,
@@ -19,6 +20,7 @@ import {
 interface LoginFormProps {
   enableDemoLogin?: boolean;
   allowRegistration?: boolean;
+  googleClientId?: string | null;
 }
 
 function getSafeCallbackUrl(rawUrl: string | null): string {
@@ -31,6 +33,7 @@ function getSafeCallbackUrl(rawUrl: string | null): string {
 export function LoginForm({
   enableDemoLogin = false,
   allowRegistration = true,
+  googleClientId = null,
 }: LoginFormProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -109,8 +112,18 @@ export function LoginForm({
         </div>
       )}
 
+      {/* Google One Tap + Continue with Google */}
+      <div className="mt-6">
+        <GoogleOneTap
+          clientId={googleClientId}
+          callbackUrl={callbackUrl}
+          onError={setError}
+          context="signin"
+        />
+      </div>
+
       {/* Login Form */}
-      <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+      <form onSubmit={handleSubmit} className="space-y-4">
         <div>
           <label
             htmlFor="email"

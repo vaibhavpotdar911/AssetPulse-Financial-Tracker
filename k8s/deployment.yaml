@@ -18,6 +18,8 @@ stringData:
   NEXTAUTH_SECRET: "replace-with-a-very-secure-32-char-random-jwt-secret-key"
   # Bearer/header token protecting the daily maturity scan endpoint (/api/cron/maturity-check)
   CRON_SECRET: "replace-with-a-very-secure-32-char-random-jwt-secret-key"
+  # Optional: Google OAuth 2.0 Client ID to enable Google One Tap & Sign-In
+  # GOOGLE_CLIENT_ID: "your-google-oauth-client-id.apps.googleusercontent.com"
 ---
 apiVersion: v1
 kind: ConfigMap

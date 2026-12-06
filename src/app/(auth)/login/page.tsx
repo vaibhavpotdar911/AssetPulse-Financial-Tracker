@@ -9,6 +9,8 @@ export default function LoginPage() {
     process.env.ENABLE_DEMO_LOGIN === 'true' ||
     process.env.NEXT_PUBLIC_ENABLE_DEMO_LOGIN === 'true';
   const allowRegistration = process.env.ALLOW_REGISTRATION !== 'false';
+  const googleClientId =
+    (process.env.GOOGLE_CLIENT_ID || process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || '').trim() || null;
 
   return (
     <Suspense
@@ -21,6 +23,7 @@ export default function LoginPage() {
       <LoginForm
         enableDemoLogin={enableDemoLogin}
         allowRegistration={allowRegistration}
+        googleClientId={googleClientId}
       />
     </Suspense>
   );

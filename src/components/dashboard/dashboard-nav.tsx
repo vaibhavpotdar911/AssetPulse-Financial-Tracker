@@ -27,6 +27,11 @@ export function DashboardNav() {
   const handleLogout = async () => {
     resetFolders();
     try {
+      (window as any).google?.accounts?.id?.disableAutoSelect();
+    } catch {
+      // Ignore if Google Identity script is not loaded
+    }
+    try {
       await fetch('/api/auth/logout', { method: 'POST', cache: 'no-store' });
     } catch {
       // Proceed to login even on transient network error

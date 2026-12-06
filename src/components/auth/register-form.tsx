@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Logo } from '@/components/layout/logo';
+import { GoogleOneTap } from '@/components/auth/google-one-tap';
 import {
   User,
   Mail,
@@ -19,6 +20,7 @@ import {
 
 interface RegisterFormProps {
   allowRegistration?: boolean;
+  googleClientId?: string | null;
 }
 
 function getSafeCallbackUrl(rawUrl: string | null): string {
@@ -28,7 +30,7 @@ function getSafeCallbackUrl(rawUrl: string | null): string {
   return '/dashboard';
 }
 
-export function RegisterForm({ allowRegistration = true }: RegisterFormProps) {
+export function RegisterForm({ allowRegistration = true, googleClientId = null }: RegisterFormProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const rawCallbackUrl = searchParams.get('callbackUrl');
@@ -161,6 +163,16 @@ export function RegisterForm({ allowRegistration = true }: RegisterFormProps) {
           <span className="leading-snug">{error}</span>
         </div>
       )}
+
+      {/* Google One Tap + Continue with Google */}
+      <div className="mt-6">
+        <GoogleOneTap
+          clientId={googleClientId}
+          callbackUrl={callbackUrl}
+          onError={setError}
+          context="signup"
+        />
+      </div>
 
       {/* Registration Form */}
       <form onSubmit={handleSubmit} className="mt-5 space-y-4">

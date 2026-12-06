@@ -16,8 +16,10 @@ datasource db {
 model User {
   id            String         @id @default(uuid())
   email         String         @unique
-  password      String         // bcrypt hashed password
+  password      String?        // bcrypt hashed password (null for OAuth-only users)
   name          String?
+  googleId      String?        @unique
+  authProvider  String         @default("credentials")
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
 

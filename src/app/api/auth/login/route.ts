@@ -62,13 +62,19 @@ export async function POST(request: NextRequest) {
 
     // 2. Constant-time password verification to prevent timing-based user enumeration
     let isPasswordValid = false;
-    if (user) {
+    if (user && user.password) {
       isPasswordValid = await verifyPassword(password, user.password);
     } else {
       await verifyPassword(password, DUMMY_BCRYPT_HASH);
     }
 
     if (!user || !isPasswordValid) {
+      if (user && !user.password) {
+        return NextResponse.json(
+          { error: 'This account uses Google Sign-In. Please continue with Google.' },
+          { status: 401 }
+        );
+      }
       return NextResponse.json(
         { error: 'Invalid email or password.' },
         { status: 401 }
