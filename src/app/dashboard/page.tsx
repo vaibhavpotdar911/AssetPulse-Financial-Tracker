@@ -30,7 +30,7 @@ import {
 
 export default function DashboardPage() {
   const { symbol, formatAmount } = useCurrency();
-  const { activeFolderId, activeFolder, refreshFolders } = useFolders();
+  const { activeFolderId, activeFolder, loading: foldersLoading, refreshFolders } = useFolders();
   const [deposits, setDeposits] = useState<any[]>([]);
   const [sips, setSips] = useState<any[]>([]);
   const [totalMonthlySip, setTotalMonthlySip] = useState(0);
@@ -67,8 +67,10 @@ export default function DashboardPage() {
   };
 
   useEffect(() => {
-    fetchDashboardData();
-  }, [activeFolderId]);
+    if (!foldersLoading) {
+      fetchDashboardData();
+    }
+  }, [activeFolderId, foldersLoading]);
 
   const handleDepositMutationSuccess = async () => {
     await Promise.all([fetchDashboardData(), refreshFolders()]);

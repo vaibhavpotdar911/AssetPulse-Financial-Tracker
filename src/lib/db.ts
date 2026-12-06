@@ -5,7 +5,15 @@
  * TCP connection pools and idle socket drops (P1001) in containerized/k3s environments.
  */
 
+import dns from 'node:dns';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+
+// Prevent Node.js/undici IPv6 DNS fallback stalls in k3s/Alpine containers without IPv6 egress
+try {
+  dns.setDefaultResultOrder('ipv4first');
+} catch {
+  // Ignore in non-Node runtimes
+}
 
 declare global {
   // eslint-disable-next-line no-var

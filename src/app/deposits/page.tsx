@@ -25,12 +25,16 @@ import {
   RotateCcw,
   SlidersHorizontal,
   X,
+  FolderInput,
 } from 'lucide-react';
 
 export default function DepositsPage() {
   const { symbol, formatAmount } = useCurrency();
-  const { activeFolderId, activeFolder, refreshFolders } = useFolders();
+  const { activeFolderId, activeFolder, folders, loading: foldersLoading, refreshFolders } = useFolders();
   const [deposits, setDeposits] = useState<any[]>([]);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkTargetFolderId, setBulkTargetFolderId] = useState<string>('uncategorized');
+  const [bulkMoving, setBulkMoving] = useState(false);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [bankFilter, setBankFilter] = useState('ALL');
@@ -66,11 +70,49 @@ export default function DepositsPage() {
   };
 
   useEffect(() => {
-    fetchDeposits();
-  }, [activeFolderId]);
+    setSelectedIds([]);
+    if (!foldersLoading) {
+      fetchDeposits();
+    }
+  }, [activeFolderId, foldersLoading]);
 
   const handleDepositMutationSuccess = async () => {
     await Promise.all([fetchDeposits(), refreshFolders()]);
+  };
+
+  const toggleSelectAll = () => {
+    if (selectedIds.length === filteredDeposits.length && filteredDeposits.length > 0) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(filteredDeposits.map((d) => d.id));
+    }
+  };
+
+  const toggleSelectOne = (id: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const handleBulkMove = async () => {
+    if (selectedIds.length === 0) return;
+    setBulkMoving(true);
+    try {
+      const res = await fetch('/api/deposits/move-folder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          depositIds: selectedIds,
+          folderId: bulkTargetFolderId === 'uncategorized' ? null : bulkTargetFolderId,
+        }),
+      });
+      if (res.ok) {
+        setSelectedIds([]);
+        await handleDepositMutationSuccess();
+      }
+    } finally {
+      setBulkMoving(false);
+    }
   };
 
   // Unique bank list for dropdown
@@ -295,6 +337,44 @@ export default function DepositsPage() {
         </div>
 
         <FolderBar />
+
+        {selectedIds.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 dark:bg-emerald-500/15">
+            <div className="flex items-center gap-2 text-xs font-semibold text-emerald-800 dark:text-emerald-200">
+              <FolderInput className="h-4 w-4" />
+              <span>{selectedIds.length} deposit{selectedIds.length > 1 ? 's' : ''} selected</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="min-w-[180px]">
+                <Select
+                  value={bulkTargetFolderId}
+                  onChange={setBulkTargetFolderId}
+                  options={[
+                    { value: 'uncategorized', label: 'Uncategorized' },
+                    ...folders.map((f) => ({ value: f.id, label: f.name })),
+                  ]}
+                  size="sm"
+                  placeholder="Destination folder"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={handleBulkMove}
+                disabled={bulkMoving}
+                className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-50"
+              >
+                {bulkMoving ? 'Moving...' : 'Move to Folder'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedIds([])}
+                className="px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slate-800"
+              >
+                Clear
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Filter & Search Bar with elevated z-30 */}
         <div className="relative z-30 p-4 sm:p-5 rounded-2xl brand-glass border border-slate-200/80 dark:border-slate-800/80 shadow-sm space-y-3.5">
@@ -662,6 +742,15 @@ export default function DepositsPage() {
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="bg-slate-100/50 dark:bg-slate-900/50 border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 font-semibold uppercase tracking-wider text-[10px]">
+                    <th className="py-3 pl-4 pr-2 w-8">
+                      <input
+                        type="checkbox"
+                        checked={filteredDeposits.length > 0 && selectedIds.length === filteredDeposits.length}
+                        onChange={toggleSelectAll}
+                        aria-label="Select all visible deposits"
+                        className="rounded border-slate-300 dark:border-slate-700 text-emerald-600 focus:ring-emerald-500"
+                      />
+                    </th>
                     <th className="py-3 px-4">Bank & Account</th>
                     <th className="py-3 px-4">Principal</th>
                     <th className="py-3 px-4">Rate & Compounding</th>
@@ -675,8 +764,18 @@ export default function DepositsPage() {
                 <tbody className="divide-y divide-slate-200/60 dark:divide-slate-800/60">
                   {filteredDeposits.map((fd) => {
                     const isClosed = ['CLOSED', 'LIQUIDATED'].includes(fd.status);
+                    const isSelected = selectedIds.includes(fd.id);
                     return (
-                      <tr key={fd.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30 transition-colors">
+                      <tr key={fd.id} className={`hover:bg-slate-50/50 dark:hover:bg-slate-800/30 transition-colors ${isSelected ? 'bg-emerald-500/5' : ''}`}>
+                        <td className="py-3.5 pl-4 pr-2 w-8">
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => toggleSelectOne(fd.id)}
+                            aria-label={`Select ${fd.bankName} ${fd.accountNumber}`}
+                            className="rounded border-slate-300 dark:border-slate-700 text-emerald-600 focus:ring-emerald-500"
+                          />
+                        </td>
                         <td className="py-3.5 px-4">
                           <div className="flex items-center gap-3">
                             <div className="h-8 w-8 rounded-lg bg-emerald-500/10 text-brand-emerald-600 flex items-center justify-center font-bold text-xs shrink-0">

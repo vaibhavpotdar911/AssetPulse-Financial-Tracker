@@ -24,6 +24,7 @@ const PROTECTED_PAGE_PREFIXES = [
 // Protected API route prefixes requiring authentication
 const PROTECTED_API_PREFIXES = [
   '/api/deposits',
+  '/api/folders',
   '/api/sips',
   '/api/audit-logs',
   '/api/notifications',
