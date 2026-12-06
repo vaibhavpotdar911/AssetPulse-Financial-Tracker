@@ -439,8 +439,6 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        <FolderBar />
-
         {/* Recent Deposits Table */}
         <div className="brand-glass rounded-2xl border border-slate-200/80 dark:border-slate-800/80 overflow-hidden shadow-sm">
           <div className="p-5 border-b border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between">
