@@ -1,6 +1,7 @@
 import crypto from 'crypto';
+import https from 'node:https';
 import { NextRequest, NextResponse } from 'next/server';
-import { createRemoteJWKSet, jwtVerify } from 'jose';
+import { createLocalJWKSet, jwtVerify } from 'jose';
 import { supabase } from '@/lib/db';
 import { checkRateLimit } from '@/lib/rate-limit';
 import {
@@ -12,9 +13,45 @@ import {
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const GOOGLE_JWKS = createRemoteJWKSet(
-  new URL('https://www.googleapis.com/oauth2/v3/certs')
-);
+let cachedJwks: { keys: any[]; fetchedAt: number } | null = null;
+const JWKS_TTL_MS = 60 * 60 * 1000; // 1 hour
+
+async function fetchGoogleJwks(forceRefresh = false): Promise<ReturnType<typeof createLocalJWKSet>> {
+  if (!forceRefresh && cachedJwks && Date.now() - cachedJwks.fetchedAt < JWKS_TTL_MS) {
+    return createLocalJWKSet({ keys: cachedJwks.keys });
+  }
+
+  const jwksJson = await new Promise<any>((resolve, reject) => {
+    const req = https.get(
+      'https://www.googleapis.com/oauth2/v3/certs',
+      { family: 4, timeout: 8000 },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (c) => chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)));
+        res.on('end', () => {
+          try {
+            if (res.statusCode !== 200) {
+              reject(new Error(`Google JWKS HTTP ${res.statusCode}`));
+              return;
+            }
+            resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+          } catch (e) {
+            reject(e);
+          }
+        });
+      }
+    );
+    req.on('error', reject);
+    req.on('timeout', () => req.destroy(new Error('Google JWKS request timed out')));
+  });
+
+  if (!Array.isArray(jwksJson?.keys)) {
+    throw new Error('Invalid Google JWKS payload');
+  }
+
+  cachedJwks = { keys: jwksJson.keys, fetchedAt: Date.now() };
+  return createLocalJWKSet({ keys: cachedJwks.keys });
+}
 
 /**
  * POST /api/auth/google
@@ -39,7 +76,9 @@ export async function POST(request: NextRequest) {
       process.env.GOOGLE_CLIENT_ID ||
       process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ||
       ''
-    ).trim();
+    )
+      .trim()
+      .replace(/^["']|["']$/g, '');
 
     if (!googleClientId) {
       return NextResponse.json(
@@ -66,15 +105,36 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Cryptographically verify Google ID token against Google's public JWKS
+    // Cryptographically verify Google ID token against Google's public JWKS (IPv4-pinned)
     let payload: any;
     try {
-      const verified = await jwtVerify(credential, GOOGLE_JWKS, {
-        issuer: ['https://accounts.google.com', 'accounts.google.com'],
-        audience: googleClientId,
+      let jwks = await fetchGoogleJwks(false);
+      try {
+        const verified = await jwtVerify(credential, jwks, {
+          issuer: ['https://accounts.google.com', 'accounts.google.com'],
+          audience: googleClientId,
+          clockTolerance: 60,
+        });
+        payload = verified.payload;
+      } catch (firstErr: any) {
+        // Retry once with fresh JWKS in case Google rotated signing keys
+        if (firstErr?.code === 'ERR_JWKS_NO_MATCHING_KEY') {
+          jwks = await fetchGoogleJwks(true);
+          const verified = await jwtVerify(credential, jwks, {
+            issuer: ['https://accounts.google.com', 'accounts.google.com'],
+            audience: googleClientId,
+            clockTolerance: 60,
+          });
+          payload = verified.payload;
+        } else {
+          throw firstErr;
+        }
+      }
+    } catch (verifyErr: any) {
+      console.error('[API /api/auth/google] Token verification failed:', {
+        code: verifyErr?.code,
+        message: verifyErr?.message,
       });
-      payload = verified.payload;
-    } catch {
       return NextResponse.json(
         { error: 'Invalid or expired Google sign-in token.' },
         { status: 401 }
