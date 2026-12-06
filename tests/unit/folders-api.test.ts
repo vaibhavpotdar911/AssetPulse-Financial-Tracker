@@ -174,7 +174,7 @@ describe('Unit Test: Deposit Folders API & Deposit Filtering', () => {
     expect(data.depositCount).toBe(0);
   });
 
-  it('PUT /api/folders/[id] updates folder and DELETE /api/folders/[id] unassigns deposits', async () => {
+  it('PUT /api/folders/[id] updates folder and DELETE /api/folders/[id] blocks non-empty folders', async () => {
     const findChain = makeQueryChain({
       data: { id: 'f-1', userId: 'user-1', name: 'Income', description: null, color: 'emerald', icon: 'folder', sortOrder: 1 },
       error: null,
@@ -197,20 +197,33 @@ describe('Unit Test: Deposit Folders API & Deposit Filtering', () => {
     const putRes = await updateFolder(putReq, { params: Promise.resolve({ id: 'f-1' }) });
     expect(putRes.status).toBe(200);
 
-    // DELETE
-    const delFindChain = makeQueryChain({ data: { id: 'f-1', name: 'Salary Income' }, error: null });
-    const unassignChain = makeQueryChain({ data: null, error: null });
+    // DELETE blocked when folder contains deposits (409)
+    const nonEmptyFindChain = makeQueryChain({ data: { id: 'f-1', name: 'Salary Income' }, error: null });
+    const nonEmptyCountChain = makeQueryChain({ count: 3, error: null } as any);
+
+    fromMock
+      .mockReturnValueOnce(nonEmptyFindChain)
+      .mockReturnValueOnce(nonEmptyCountChain);
+
+    const blockedRes = await deleteFolder(
+      new NextRequest('http://localhost:3000/api/folders/f-1', { method: 'DELETE' }),
+      { params: Promise.resolve({ id: 'f-1' }) }
+    );
+    expect(blockedRes.status).toBe(409);
+
+    // DELETE allowed when folder is empty (200)
+    const emptyFindChain = makeQueryChain({ data: { id: 'f-1', name: 'Salary Income' }, error: null });
+    const emptyCountChain = makeQueryChain({ count: 0, error: null } as any);
     const delChain = makeQueryChain({ data: null, error: null });
 
     fromMock
-      .mockReturnValueOnce(delFindChain)
-      .mockReturnValueOnce(unassignChain)
+      .mockReturnValueOnce(emptyFindChain)
+      .mockReturnValueOnce(emptyCountChain)
       .mockReturnValueOnce(delChain);
 
     const delReq = new NextRequest('http://localhost:3000/api/folders/f-1', { method: 'DELETE' });
     const delRes = await deleteFolder(delReq, { params: Promise.resolve({ id: 'f-1' }) });
     expect(delRes.status).toBe(200);
-    expect(unassignChain.update).toHaveBeenCalledWith(expect.objectContaining({ folderId: null }));
     expect(delChain.delete).toHaveBeenCalled();
   });
 

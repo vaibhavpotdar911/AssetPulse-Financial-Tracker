@@ -146,15 +146,24 @@ export const DELETE = withAuth(async (_request: NextRequest, { user }, routePara
       return NextResponse.json({ error: 'Folder not found' }, { status: 404 });
     }
 
-    // Explicitly unassign deposits in this folder first (defensive alongside ON DELETE SET NULL)
-    const { error: unassignErr } = await supabase
+    // Gate: Prevent deleting a folder that still contains any fixed deposits
+    const { count: depositCount, error: countErr } = await supabase
       .from('fixed_deposits')
-      .update({ folderId: null, updatedAt: new Date().toISOString() })
+      .select('id', { count: 'exact', head: true })
       .eq('folderId', existing.id)
       .eq('userId', user.id);
 
-    if (unassignErr) {
-      throw new Error(unassignErr.message);
+    if (countErr) {
+      throw new Error(countErr.message);
+    }
+
+    if ((depositCount ?? 0) > 0) {
+      return NextResponse.json(
+        {
+          error: `Cannot delete folder "${existing.name}" because it still contains ${depositCount} deposit${depositCount === 1 ? '' : 's'}. Move them to another folder or Uncategorized first.`,
+        },
+        { status: 409 }
+      );
     }
 
     const { error: delErr } = await supabase
@@ -170,7 +179,7 @@ export const DELETE = withAuth(async (_request: NextRequest, { user }, routePara
     return NextResponse.json(
       {
         success: true,
-        message: `Folder "${existing.name}" deleted. Any deposits inside were moved to Uncategorized.`,
+        message: `Folder "${existing.name}" deleted.`,
       },
       { status: 200 }
     );

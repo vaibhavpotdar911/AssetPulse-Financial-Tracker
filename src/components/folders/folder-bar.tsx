@@ -24,6 +24,7 @@ export function FolderBar() {
   const [editingFolder, setEditingFolder] = useState<DepositFolder | null>(null);
   const [deletingFolder, setDeletingFolder] = useState<DepositFolder | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const handleOpenCreate = () => {
     setEditingFolder(null);
@@ -39,19 +40,25 @@ export function FolderBar() {
   const handleConfirmDelete = async () => {
     if (!deletingFolder) return;
     setDeleteBusy(true);
+    setDeleteError(null);
     try {
       const res = await fetch(`/api/folders/${deletingFolder.id}`, {
         method: 'DELETE',
       });
+      const data = await res.json().catch(() => ({}));
       if (res.ok) {
         if (activeFolderId === deletingFolder.id) {
           setActiveFolderId('uncategorized');
         }
         await refreshFolders();
+        setDeletingFolder(null);
+      } else {
+        setDeleteError(data.error || 'Failed to delete folder.');
       }
+    } catch {
+      setDeleteError('Network error while deleting folder.');
     } finally {
       setDeleteBusy(false);
-      setDeletingFolder(null);
     }
   };
 
@@ -123,12 +130,23 @@ export function FolderBar() {
                   </button>
                   <button
                     type="button"
-                    title="Delete Folder"
+                    disabled={folder.depositCount > 0}
+                    title={
+                      folder.depositCount > 0
+                        ? `Cannot delete: folder has ${folder.depositCount} deposit(s)`
+                        : 'Delete Folder'
+                    }
                     onClick={(e) => {
                       e.stopPropagation();
+                      if (folder.depositCount > 0) return;
+                      setDeleteError(null);
                       setDeletingFolder(folder);
                     }}
-                    className="p-1 rounded-md text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                    className={`p-1 rounded-md ${
+                      folder.depositCount > 0
+                        ? 'text-slate-300 dark:text-slate-700 cursor-not-allowed'
+                        : 'text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40'
+                    }`}
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
@@ -211,9 +229,13 @@ export function FolderBar() {
                   Delete folder &ldquo;{deletingFolder.name}&rdquo;?
                 </h3>
                 <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400">
-                  Your fixed deposits inside this folder will <strong>not</strong> be deleted.
-                  They will be safely moved to <strong>Uncategorized</strong>.
+                  This empty folder will be permanently removed.
                 </p>
+                {deleteError && (
+                  <p className="mt-2 text-xs font-medium text-rose-600 dark:text-rose-400">
+                    {deleteError}
+                  </p>
+                )}
               </div>
             </div>
             <div className="mt-5 flex justify-end gap-2.5">
