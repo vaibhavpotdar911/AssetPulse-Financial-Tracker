@@ -1,6 +1,7 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import { usePathname } from 'next/navigation';
 
 export interface DepositFolder {
   id: string;
@@ -31,9 +32,11 @@ interface FolderContextValue {
   loading: boolean;
   setActiveFolderId: (id: string) => void;
   refreshFolders: () => Promise<void>;
+  resetFolders: () => void;
 }
 
 const STORAGE_KEY = 'assetpulse_active_folder_id';
+const AUTH_PATHS = ['/login', '/register'];
 
 const FolderContext = createContext<FolderContextValue>({
   folders: [],
@@ -43,9 +46,12 @@ const FolderContext = createContext<FolderContextValue>({
   loading: true,
   setActiveFolderId: () => {},
   refreshFolders: async () => {},
+  resetFolders: () => {},
 });
 
 export function FolderProvider({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  const prevPathRef = useRef<string | null>(null);
   const [folders, setFolders] = useState<DepositFolder[]>([]);
   const [uncategorized, setUncategorized] = useState<UncategorizedStats>({
     depositCount: 0,
@@ -55,6 +61,19 @@ export function FolderProvider({ children }: { children: React.ReactNode }) {
   const [activeFolderId, setActiveFolderIdState] = useState<string>('uncategorized');
   const [ready, setReady] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
+
+  const resetFolders = useCallback(() => {
+    setFolders([]);
+    setUncategorized({ depositCount: 0, activeCount: 0, totalPrincipal: 0 });
+    setActiveFolderIdState('uncategorized');
+    setReady(false);
+    setLoading(true);
+    try {
+      localStorage.removeItem(STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
 
   const setActiveFolderId = useCallback((id: string) => {
     setActiveFolderIdState(id);
@@ -67,9 +86,11 @@ export function FolderProvider({ children }: { children: React.ReactNode }) {
 
   const refreshFolders = useCallback(async () => {
     try {
-      const res = await fetch('/api/folders');
+      const res = await fetch('/api/folders', { cache: 'no-store' });
       if (!res.ok) {
-        // 401 on login/register pages is expected
+        if (res.status === 401) {
+          resetFolders();
+        }
         setLoading(false);
         return;
       }
@@ -112,22 +133,41 @@ export function FolderProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [resetFolders]);
 
   useEffect(() => {
-    // Hydrate saved folder immediately on client mount so pages can fetch deposits
-    // in parallel with /api/folders instead of waiting in a waterfall.
-    try {
-      const stored = localStorage.getItem(STORAGE_KEY);
-      if (stored) {
-        setActiveFolderIdState(stored);
-        setReady(true);
-      }
-    } catch {
-      // Ignore storage errors
+    const isAuthRoute = AUTH_PATHS.some((p) => pathname === p || pathname?.startsWith(`${p}/`));
+    const prevWasAuth =
+      prevPathRef.current !== null &&
+      AUTH_PATHS.some((p) => prevPathRef.current === p || prevPathRef.current?.startsWith(`${p}/`));
+    const isInitialMount = prevPathRef.current === null;
+    prevPathRef.current = pathname;
+
+    if (isAuthRoute) {
+      resetFolders();
+      return;
     }
-    refreshFolders().finally(() => setReady(true));
-  }, [refreshFolders]);
+
+    if (isInitialMount || prevWasAuth) {
+      // On fresh mount (already authenticated), hydrate stored folder for parallel fetch;
+      // on transition from login/register, always fetch fresh folders for the new user.
+      if (isInitialMount) {
+        try {
+          const stored = localStorage.getItem(STORAGE_KEY);
+          if (stored) {
+            setActiveFolderIdState(stored);
+            setReady(true);
+          }
+        } catch {
+          // Ignore storage errors
+        }
+      } else {
+        setLoading(true);
+        setReady(false);
+      }
+      refreshFolders().finally(() => setReady(true));
+    }
+  }, [pathname, refreshFolders, resetFolders]);
 
   const activeFolder = folders.find((f) => f.id === activeFolderId) || null;
 
@@ -141,6 +181,7 @@ export function FolderProvider({ children }: { children: React.ReactNode }) {
         loading: !ready && loading,
         setActiveFolderId,
         refreshFolders,
+        resetFolders,
       }}
     >
       {children}

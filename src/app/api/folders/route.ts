@@ -89,7 +89,10 @@ export const GET = withAuth(async (_request: NextRequest, { user }) => {
       },
       {
         status: 200,
-        headers: { 'Server-Timing': `db;dur=${dbMs}` },
+        headers: {
+          'Server-Timing': `db;dur=${dbMs}`,
+          'Cache-Control': 'no-store, no-cache, must-revalidate, private',
+        },
       }
     );
   } catch (error: any) {

@@ -60,7 +60,9 @@ export default function DepositsPage() {
   const fetchDeposits = async () => {
     try {
       setLoading(true);
-      const res = await fetch(`/api/deposits?folderId=${encodeURIComponent(activeFolderId)}`);
+      const res = await fetch(`/api/deposits?folderId=${encodeURIComponent(activeFolderId)}`, {
+        cache: 'no-store',
+      });
       if (res.ok) {
         const data = await res.json();
         setDeposits(data);

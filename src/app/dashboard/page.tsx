@@ -42,7 +42,7 @@ export default function DashboardPage() {
 
   const fetchSips = async () => {
     try {
-      const sipRes = await fetch('/api/sips');
+      const sipRes = await fetch('/api/sips', { cache: 'no-store' });
       if (sipRes.ok) {
         const sData = await sipRes.json();
         if (sData.success) {
@@ -59,7 +59,8 @@ export default function DashboardPage() {
     try {
       setLoading(true);
       const depRes = await fetch(
-        `/api/deposits?sortBy=maturityDate&sortOrder=asc&folderId=${encodeURIComponent(activeFolderId)}`
+        `/api/deposits?sortBy=maturityDate&sortOrder=asc&folderId=${encodeURIComponent(activeFolderId)}`,
+        { cache: 'no-store' }
       );
 
       if (depRes.ok) {
