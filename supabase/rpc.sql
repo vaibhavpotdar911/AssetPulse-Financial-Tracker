@@ -60,11 +60,11 @@ BEGIN
   END IF;
 
   INSERT INTO fixed_deposits (
-    id, "userId", "bankName", "accountNumber", "principalAmount",
+    id, "userId", "folderId", "bankName", "accountNumber", "principalAmount",
     "annualRate", "compoundingFrequency", "startDate", "maturityDate",
     "maturityAmount", "totalInterestEarned", status, "isAutoRenew", notes
   ) VALUES (
-    p_new_id, p_user_id, p_bank_name, p_account_number, p_principal,
+    p_new_id, p_user_id, v_old_row."folderId", p_bank_name, p_account_number, p_principal,
     p_annual_rate, p_compounding_frequency, p_start_date, p_maturity_date,
     p_maturity_amount, p_total_interest, p_new_status, p_is_auto_renew, p_notes
   )

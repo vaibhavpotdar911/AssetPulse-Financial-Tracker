@@ -146,6 +146,27 @@ export const PUT = withAuth(async (request: NextRequest, { user }, routeParams) 
 
     const isAutoRenew = body.isAutoRenew !== undefined ? Boolean(body.isAutoRenew) : existing.isAutoRenew;
     const notes = body.notes !== undefined ? (body.notes ? String(body.notes).trim() : null) : existing.notes;
+    let folderId: string | null = existing.folderId ?? null;
+    if (body.folderId !== undefined) {
+      const rawFolderId = body.folderId;
+      folderId =
+        rawFolderId && String(rawFolderId).trim() !== '' && String(rawFolderId).trim().toLowerCase() !== 'uncategorized'
+          ? String(rawFolderId).trim()
+          : null;
+
+      if (folderId) {
+        const { data: folderExists } = await supabase
+          .from('deposit_folders')
+          .select('id')
+          .eq('id', folderId)
+          .eq('userId', user.id)
+          .maybeSingle();
+
+        if (!folderExists) {
+          return NextResponse.json({ error: 'Selected folder does not exist.' }, { status: 400 });
+        }
+      }
+    }
 
     // Validate updated fields
     if (isNaN(principal) || principal <= 0) {
@@ -174,6 +195,7 @@ export const PUT = withAuth(async (request: NextRequest, { user }, routeParams) 
     const { data: updated, error: updErr } = await supabase
       .from('fixed_deposits')
       .update({
+        folderId,
         bankName,
         accountNumber,
         principalAmount: principal,

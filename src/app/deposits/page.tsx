@@ -8,6 +8,8 @@ import { RenewModal } from '@/components/deposits/renew-modal';
 import { RollbackModal } from '@/components/deposits/rollback-modal';
 import { Select } from '@/components/ui/select';
 import { useCurrency } from '@/components/providers/currency-provider';
+import { useFolders } from '@/components/providers/folder-provider';
+import { FolderBar } from '@/components/folders/folder-bar';
 import {
   Plus,
   Search,
@@ -27,6 +29,7 @@ import {
 
 export default function DepositsPage() {
   const { symbol, formatAmount } = useCurrency();
+  const { activeFolderId, activeFolder, refreshFolders } = useFolders();
   const [deposits, setDeposits] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -50,7 +53,7 @@ export default function DepositsPage() {
   const fetchDeposits = async () => {
     try {
       setLoading(true);
-      const res = await fetch('/api/deposits');
+      const res = await fetch(`/api/deposits?folderId=${encodeURIComponent(activeFolderId)}`);
       if (res.ok) {
         const data = await res.json();
         setDeposits(data);
@@ -64,7 +67,11 @@ export default function DepositsPage() {
 
   useEffect(() => {
     fetchDeposits();
-  }, []);
+  }, [activeFolderId]);
+
+  const handleDepositMutationSuccess = async () => {
+    await Promise.all([fetchDeposits(), refreshFolders()]);
+  };
 
   // Unique bank list for dropdown
   const uniqueBanks = useMemo(() => {
@@ -266,10 +273,12 @@ export default function DepositsPage() {
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-950 dark:text-white">
-              Fixed Deposits Portfolio
+              {activeFolder ? `${activeFolder.name} — Fixed Deposits` : 'Uncategorized — Fixed Deposits'}
             </h1>
             <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-              Active certificates, real-time accruals, and maturity planning.
+              {activeFolder?.description
+                ? `${activeFolder.description} · Certificates, accruals, and maturity planning.`
+                : 'Active certificates, real-time accruals, and maturity planning for this folder.'}
             </p>
           </div>
 
@@ -284,6 +293,8 @@ export default function DepositsPage() {
             <span>Add Fixed Deposit</span>
           </button>
         </div>
+
+        <FolderBar />
 
         {/* Filter & Search Bar with elevated z-30 */}
         <div className="relative z-30 p-4 sm:p-5 rounded-2xl brand-glass border border-slate-200/80 dark:border-slate-800/80 shadow-sm space-y-3.5">
@@ -801,14 +812,14 @@ export default function DepositsPage() {
           setIsModalOpen(false);
           setEditingDeposit(null);
         }}
-        onSuccess={fetchDeposits}
+        onSuccess={handleDepositMutationSuccess}
         deposit={editingDeposit}
       />
 
       <DispositionModal
         isOpen={Boolean(closingDeposit)}
         onClose={() => setClosingDeposit(null)}
-        onSuccess={fetchDeposits}
+        onSuccess={handleDepositMutationSuccess}
         deposit={closingDeposit}
         onRenew={(dep) => setRenewingDeposit(dep)}
       />
@@ -816,14 +827,14 @@ export default function DepositsPage() {
       <RenewModal
         isOpen={Boolean(renewingDeposit)}
         onClose={() => setRenewingDeposit(null)}
-        onSuccess={fetchDeposits}
+        onSuccess={handleDepositMutationSuccess}
         deposit={renewingDeposit}
       />
 
       <RollbackModal
         isOpen={Boolean(rollbackDeposit)}
         onClose={() => setRollbackDeposit(null)}
-        onSuccess={fetchDeposits}
+        onSuccess={handleDepositMutationSuccess}
         deposit={rollbackDeposit}
         onRenew={(dep) => setRenewingDeposit(dep)}
       />

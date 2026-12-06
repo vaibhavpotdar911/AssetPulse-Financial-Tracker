@@ -8,6 +8,8 @@ import { DispositionModal } from '@/components/deposits/disposition-modal';
 import { RenewModal } from '@/components/deposits/renew-modal';
 import { RenewSipModal } from '@/components/sips/renew-sip-modal';
 import { useCurrency } from '@/components/providers/currency-provider';
+import { useFolders } from '@/components/providers/folder-provider';
+import { FolderBar } from '@/components/folders/folder-bar';
 import {
   Wallet,
   TrendingUp,
@@ -28,6 +30,7 @@ import {
 
 export default function DashboardPage() {
   const { symbol, formatAmount } = useCurrency();
+  const { activeFolderId, activeFolder, refreshFolders } = useFolders();
   const [deposits, setDeposits] = useState<any[]>([]);
   const [sips, setSips] = useState<any[]>([]);
   const [totalMonthlySip, setTotalMonthlySip] = useState(0);
@@ -41,7 +44,7 @@ export default function DashboardPage() {
     try {
       setLoading(true);
       const [depRes, sipRes] = await Promise.all([
-        fetch('/api/deposits?sortBy=maturityDate&sortOrder=asc'),
+        fetch(`/api/deposits?sortBy=maturityDate&sortOrder=asc&folderId=${encodeURIComponent(activeFolderId)}`),
         fetch('/api/sips'),
       ]);
 
@@ -65,7 +68,11 @@ export default function DashboardPage() {
 
   useEffect(() => {
     fetchDashboardData();
-  }, []);
+  }, [activeFolderId]);
+
+  const handleDepositMutationSuccess = async () => {
+    await Promise.all([fetchDashboardData(), refreshFolders()]);
+  };
 
   // Overview metrics calculations
   const activeDeposits = deposits.filter((d) => ['ACTIVE', 'MATURED'].includes(d.status));
@@ -112,10 +119,12 @@ export default function DashboardPage() {
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-950 dark:text-white">
-              Portfolio Overview
+              {activeFolder ? `${activeFolder.name} — Portfolio Overview` : 'Uncategorized — Portfolio Overview'}
             </h1>
             <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-              Real-time fixed deposit accruals, performance metrics, and maturity horizon.
+              {activeFolder?.description
+                ? `${activeFolder.description} · Isolated folder totals & maturity horizon.`
+                : 'Real-time fixed deposit accruals, performance metrics, and maturity horizon for the open folder.'}
             </p>
           </div>
 
@@ -143,6 +152,8 @@ export default function DashboardPage() {
             </Link>
           </div>
         </div>
+
+        <FolderBar />
 
         {/* Matured Unrenewed Contracts Reminder & Action Alert */}
         {totalUnrenewedMaturedCount > 0 && (
@@ -415,6 +426,8 @@ export default function DashboardPage() {
           </div>
         </div>
 
+        <FolderBar />
+
         {/* Recent Deposits Table */}
         <div className="brand-glass rounded-2xl border border-slate-200/80 dark:border-slate-800/80 overflow-hidden shadow-sm">
           <div className="p-5 border-b border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between">
@@ -625,13 +638,13 @@ export default function DashboardPage() {
       <DepositModal
         isOpen={isCreateOpen}
         onClose={() => setIsCreateOpen(false)}
-        onSuccess={fetchDashboardData}
+        onSuccess={handleDepositMutationSuccess}
       />
 
       <DispositionModal
         isOpen={Boolean(selectedDepositForClose)}
         onClose={() => setSelectedDepositForClose(null)}
-        onSuccess={fetchDashboardData}
+        onSuccess={handleDepositMutationSuccess}
         deposit={selectedDepositForClose}
         onRenew={(dep) => setRenewingDeposit(dep)}
       />
@@ -639,7 +652,7 @@ export default function DashboardPage() {
       <RenewModal
         isOpen={Boolean(renewingDeposit)}
         onClose={() => setRenewingDeposit(null)}
-        onSuccess={fetchDashboardData}
+        onSuccess={handleDepositMutationSuccess}
         deposit={renewingDeposit}
       />
 

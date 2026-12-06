@@ -53,6 +53,7 @@ export const GET = withAuth(async (request: NextRequest, { user }) => {
     const statusParam = searchParams.get('status')?.trim().toUpperCase();
     const bankNameParam = searchParams.get('bankName')?.trim();
     const searchParam = searchParams.get('search')?.trim();
+    const folderIdParam = searchParams.get('folderId')?.trim();
     const sortBy = searchParams.get('sortBy') || 'createdAt';
     const sortOrder = (searchParams.get('sortOrder')?.toLowerCase() === 'asc' ? 'asc' : 'desc') as 'asc' | 'desc';
 
@@ -108,6 +109,13 @@ export const GET = withAuth(async (request: NextRequest, { user }) => {
     if (whereClause.bankName?.contains) {
       query = query.ilike('bankName', `%${whereClause.bankName.contains}%`);
     }
+    if (folderIdParam && folderIdParam.toUpperCase() !== 'ALL') {
+      if (folderIdParam.toLowerCase() === 'uncategorized' || folderIdParam.toLowerCase() === 'null') {
+        query = query.is('folderId', null);
+      } else {
+        query = query.eq('folderId', folderIdParam);
+      }
+    }
 
     const { data: rawDeposits, error: depErr } = await query.order(orderField, { ascending: orderAsc });
     if (depErr) throw new Error(depErr.message);
@@ -153,6 +161,24 @@ export const POST = withAuth(async (request: NextRequest, { user }) => {
     const maturityDateRaw = body.maturityDate;
     const notes = body.notes ? String(body.notes).trim() : null;
     const isAutoRenew = Boolean(body.isAutoRenew);
+    const rawFolderId = body.folderId;
+    const folderId =
+      rawFolderId && String(rawFolderId).trim() !== '' && String(rawFolderId).trim().toLowerCase() !== 'uncategorized'
+        ? String(rawFolderId).trim()
+        : null;
+
+    if (folderId) {
+      const { data: folderExists } = await supabase
+        .from('deposit_folders')
+        .select('id')
+        .eq('id', folderId)
+        .eq('userId', user.id)
+        .maybeSingle();
+
+      if (!folderExists) {
+        return NextResponse.json({ error: 'Selected folder does not exist.' }, { status: 400 });
+      }
+    }
 
     // Validation
     if (!bankName) {
@@ -218,6 +244,7 @@ export const POST = withAuth(async (request: NextRequest, { user }) => {
       .insert({
         id: crypto.randomUUID(),
         userId: user.id,
+        folderId,
         bankName,
         accountNumber,
         principalAmount: principal,

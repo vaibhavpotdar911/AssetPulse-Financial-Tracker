@@ -22,6 +22,7 @@ model User {
   updatedAt     DateTime       @updatedAt
 
   // Multi-Tenant Relations
+  folders       DepositFolder[]
   deposits      FixedDeposit[]
   auditLogs     AuditLog[]
   notifications Notification[]
@@ -32,11 +33,33 @@ model User {
 }
 
 // -------------------------------------------------------------
+// 1b. DepositFolder Model
+// -------------------------------------------------------------
+model DepositFolder {
+  id          String         @id @default(uuid())
+  userId      String
+  name        String
+  description String?
+  color       String         @default("emerald")
+  icon        String         @default("folder")
+  sortOrder   Int            @default(0)
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  user        User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deposits    FixedDeposit[]
+
+  @@index([userId])
+  @@map("deposit_folders")
+}
+
+// -------------------------------------------------------------
 // 2. FixedDeposit Model
 // -------------------------------------------------------------
 model FixedDeposit {
   id                   String         @id @default(uuid())
   userId               String
+  folderId             String?
   bankName             String
   accountNumber        String
   principalAmount      Float
@@ -54,11 +77,14 @@ model FixedDeposit {
 
   // Foreign Key Relations
   user                 User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  folder               DepositFolder? @relation(fields: [folderId], references: [id], onDelete: SetNull)
   auditLogs            AuditLog[]
   notifications        Notification[]
 
   // Performance & Multi-Tenant Indexes
   @@index([userId])
+  @@index([folderId])
+  @@index([userId, folderId])
   @@index([status])
   @@index([maturityDate])
   @@index([bankName])

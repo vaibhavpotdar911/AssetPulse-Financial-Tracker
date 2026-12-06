@@ -3,6 +3,7 @@ import { Inter, JetBrains_Mono } from 'next/font/google';
 import './globals.css';
 import { ThemeProvider } from '@/components/providers/theme-provider';
 import { CurrencyProvider } from '@/components/providers/currency-provider';
+import { FolderProvider } from '@/components/providers/folder-provider';
 
 const inter = Inter({
   subsets: ['latin'],
@@ -62,7 +63,9 @@ export default function RootLayout({
           disableTransitionOnChange
         >
           <CurrencyProvider>
-            {children}
+            <FolderProvider>
+              {children}
+            </FolderProvider>
           </CurrencyProvider>
         </ThemeProvider>
       </body>

@@ -11,9 +11,25 @@ CREATE TABLE IF NOT EXISTS "users" (
   "updatedAt" TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS "deposit_folders" (
+  "id" TEXT PRIMARY KEY,
+  "userId" TEXT NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+  "name" TEXT NOT NULL,
+  "description" TEXT,
+  "color" TEXT NOT NULL DEFAULT 'emerald',
+  "icon" TEXT NOT NULL DEFAULT 'folder',
+  "sortOrder" INTEGER NOT NULL DEFAULT 0,
+  "createdAt" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  "updatedAt" TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS "deposit_folders_userId_idx" ON "deposit_folders"("userId");
+CREATE UNIQUE INDEX IF NOT EXISTS "deposit_folders_userId_lower_name_idx" ON "deposit_folders"("userId", LOWER("name"));
+
 CREATE TABLE IF NOT EXISTS "fixed_deposits" (
   "id" TEXT PRIMARY KEY,
   "userId" TEXT NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+  "folderId" TEXT REFERENCES "deposit_folders"("id") ON DELETE SET NULL,
   "bankName" TEXT NOT NULL,
   "accountNumber" TEXT NOT NULL,
   "principalAmount" DOUBLE PRECISION NOT NULL,
@@ -31,6 +47,8 @@ CREATE TABLE IF NOT EXISTS "fixed_deposits" (
 );
 
 CREATE INDEX IF NOT EXISTS "fixed_deposits_userId_idx" ON "fixed_deposits"("userId");
+CREATE INDEX IF NOT EXISTS "fixed_deposits_folderId_idx" ON "fixed_deposits"("folderId");
+CREATE INDEX IF NOT EXISTS "fixed_deposits_userId_folderId_idx" ON "fixed_deposits"("userId", "folderId");
 CREATE INDEX IF NOT EXISTS "fixed_deposits_status_idx" ON "fixed_deposits"("status");
 CREATE INDEX IF NOT EXISTS "fixed_deposits_maturityDate_idx" ON "fixed_deposits"("maturityDate");
 CREATE INDEX IF NOT EXISTS "fixed_deposits_bankName_idx" ON "fixed_deposits"("bankName");
