@@ -52,6 +52,43 @@ export interface WebhookSendResult {
   durationMs: number;
 }
 
+function isPrivateOrInternalHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (
+    host === 'localhost' ||
+    host === '0.0.0.0' ||
+    host === '::1' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal')
+  ) {
+    return true;
+  }
+
+  // IPv4 private, loopback, and link-local (cloud metadata) ranges
+  const ipv4Match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4Match) {
+    const [, a, b] = ipv4Match.map(Number);
+    if (
+      a === 127 || // 127.0.0.0/8 loopback
+      a === 10 || // 10.0.0.0/8 private
+      (a === 172 && b >= 16 && b <= 31) || // 172.16.0.0/12 private
+      (a === 192 && b === 168) || // 192.168.0.0/16 private
+      (a === 169 && b === 254) || // 169.254.0.0/16 link-local / metadata
+      a === 0 // 0.0.0.0/8
+    ) {
+      return true;
+    }
+  }
+
+  // IPv6 unique local (fc00::/7) and link-local (fe80::/10)
+  if (host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80:')) {
+    return true;
+  }
+
+  return false;
+}
+
 /**
  * Validates whether a given string is a valid HTTP or HTTPS webhook target URL.
  */
@@ -68,6 +105,9 @@ export function validateWebhookUrl(url: string): { valid: boolean; error?: strin
     }
     if (!parsed.hostname || parsed.hostname.length === 0) {
       return { valid: false, error: 'Webhook URL must contain a valid host name.' };
+    }
+    if (isPrivateOrInternalHost(parsed.hostname)) {
+      return { valid: false, error: 'Webhook URL cannot target private, loopback, or internal network addresses.' };
     }
     return { valid: true, parsedUrl: parsed };
   } catch {
