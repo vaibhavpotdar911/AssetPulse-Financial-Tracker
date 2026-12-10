@@ -51,10 +51,13 @@ export const SESSION_COOKIE_OPTIONS = {
  * Enforces a fallback secret for local zero-config development.
  */
 export function getJwtSecretKey(): Uint8Array {
-  const secret =
-    process.env.JWT_SECRET ||
-    process.env.NEXTAUTH_SECRET ||
-    'assetpulse-super-secret-development-jwt-key-32chars';
+  const secret = process.env.JWT_SECRET || process.env.NEXTAUTH_SECRET;
+  if (!secret) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('JWT_SECRET or NEXTAUTH_SECRET must be set in production.');
+    }
+    return new TextEncoder().encode('assetpulse-super-secret-development-jwt-key-32chars');
+  }
   return new TextEncoder().encode(secret);
 }
 

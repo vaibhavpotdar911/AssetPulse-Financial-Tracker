@@ -1,23 +1,24 @@
+import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { scanAllMaturityAlerts } from '@/lib/notifications';
-import { getSessionFromRequest } from '@/lib/auth';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
+function timingSafeMatch(a: string, b: string): boolean {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
 /**
- * Validates cron secret token against request headers, query parameters, or session.
+ * Validates cron secret token against request headers.
  */
 async function isAuthorizedCronRequest(request: NextRequest): Promise<{ authorized: boolean; reason?: string }> {
   const configuredSecret = process.env.CRON_SECRET?.trim();
 
-  // 1. Session user fallback
-  const sessionUser = await getSessionFromRequest(request);
-  if (sessionUser) {
-    return { authorized: true };
-  }
-
-  // 2. Development mode fallback
+  // Development mode fallback
   if (
     process.env.NODE_ENV !== 'production' &&
     (!configuredSecret || configuredSecret === 'assetpulse-cron-secret-token')
@@ -32,25 +33,18 @@ async function isAuthorizedCronRequest(request: NextRequest): Promise<{ authoriz
     };
   }
 
-  // 3. Bearer Authorization Header
+  // Bearer Authorization Header
   const authHeader = request.headers.get('authorization');
   if (authHeader && authHeader.startsWith('Bearer ')) {
     const bearerToken = authHeader.substring(7).trim();
-    if (bearerToken === configuredSecret) {
+    if (timingSafeMatch(bearerToken, configuredSecret)) {
       return { authorized: true };
     }
   }
 
-  // 4. Custom x-cron-secret Header
+  // Custom x-cron-secret Header
   const xCronSecret = request.headers.get('x-cron-secret')?.trim();
-  if (xCronSecret === configuredSecret) {
-    return { authorized: true };
-  }
-
-  // 5. Query Parameter ?token= or ?secret=
-  const { searchParams } = new URL(request.url);
-  const queryToken = searchParams.get('token')?.trim() || searchParams.get('secret')?.trim();
-  if (queryToken === configuredSecret) {
+  if (xCronSecret && timingSafeMatch(xCronSecret, configuredSecret)) {
     return { authorized: true };
   }
 
