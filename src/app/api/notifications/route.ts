@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/db';
+import { supabase } from '@/lib/db';
 import { withAuth } from '@/lib/session';
 
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 /**
@@ -24,46 +25,39 @@ export const GET = withAuth(async (request: NextRequest, { user }) => {
     const limit = Math.min(Math.max(1, isNaN(limitParam) ? 20 : limitParam), 100);
     const offset = Math.max(0, isNaN(offsetParam) ? 0 : offsetParam);
 
-    const whereClause: any = {
-      userId: user.id,
-    };
+    let listQuery = supabase
+      .from('notifications')
+      .select(
+        '*, deposit:fixed_deposits(id, bankName, accountNumber, principalAmount, maturityAmount, maturityDate, status)',
+        { count: 'exact' }
+      )
+      .eq('userId', user.id)
+      .order('createdAt', { ascending: false })
+      .range(offset, offset + limit - 1);
 
     if (unreadOnlyParam === 'true' || unreadOnlyParam === '1') {
-      whereClause.isRead = false;
+      listQuery = listQuery.eq('isRead', false);
     }
 
     if (typeParam && typeParam !== 'ALL') {
-      whereClause.type = typeParam;
+      listQuery = listQuery.eq('type', typeParam);
     }
 
-    const [notifications, total, unreadCount] = await Promise.all([
-      prisma.notification.findMany({
-        where: whereClause,
-        orderBy: { createdAt: 'desc' },
-        take: limit,
-        skip: offset,
-        include: {
-          deposit: {
-            select: {
-              id: true,
-              bankName: true,
-              accountNumber: true,
-              principalAmount: true,
-              maturityAmount: true,
-              maturityDate: true,
-              status: true,
-            },
-          },
-        },
-      }),
-      prisma.notification.count({ where: whereClause }),
-      prisma.notification.count({
-        where: {
-          userId: user.id,
-          isRead: false,
-        },
-      }),
+    const [listRes, unreadRes] = await Promise.all([
+      listQuery,
+      supabase
+        .from('notifications')
+        .select('id', { count: 'exact', head: true })
+        .eq('userId', user.id)
+        .eq('isRead', false),
     ]);
+
+    if (listRes.error) throw new Error(listRes.error.message);
+    if (unreadRes.error) throw new Error(unreadRes.error.message);
+
+    const notifications = listRes.data || [];
+    const total = listRes.count ?? 0;
+    const unreadCount = unreadRes.count ?? 0;
 
     return NextResponse.json(
       {
@@ -73,10 +67,19 @@ export const GET = withAuth(async (request: NextRequest, { user }) => {
         limit,
         offset,
       },
-      { status: 200 }
+      {
+        status: 200,
+        headers: {
+          'Cache-Control': 'no-store, no-cache, must-revalidate',
+        },
+      }
     );
   } catch (error: any) {
-    console.error('[API /api/notifications GET] Internal Error:', error);
+    console.error('[API /api/notifications GET] Internal Error:', {
+      name: error?.name,
+      code: error?.code,
+      message: error?.message,
+    });
     return NextResponse.json(
       { error: 'Failed to retrieve notifications.' },
       { status: 500 }

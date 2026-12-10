@@ -1,5 +1,6 @@
+import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/db';
+import { supabase } from '@/lib/db';
 import { withAuth } from '@/lib/session';
 import { calculateNextSipDate, SipFrequency } from '@/lib/financial';
 
@@ -28,23 +29,31 @@ export const PUT = withAuth(async (request: NextRequest, { user }, routeParams) 
 
     const body = await request.json();
 
-    const existing = await prisma.sipSchedule.findFirst({
-      where: { id, userId: user.id },
-    });
+    const { data: existing } = await supabase
+      .from('sip_schedules')
+      .select('*')
+      .eq('id', id)
+      .eq('userId', user.id)
+      .maybeSingle();
 
     if (!existing) {
       return NextResponse.json({ success: false, error: 'SIP not found' }, { status: 404 });
     }
 
-    const updated = await prisma.sipSchedule.update({
-      where: { id },
-      data: {
+    const { data: updated, error: updErr } = await supabase
+      .from('sip_schedules')
+      .update({
         status: body.status !== undefined ? body.status : existing.status,
         name: body.name !== undefined ? body.name.trim() : existing.name,
         installmentAmount: body.installmentAmount ? parseFloat(body.installmentAmount) : existing.installmentAmount,
         notes: body.notes !== undefined ? body.notes : existing.notes,
-      },
-    });
+        updatedAt: new Date().toISOString(),
+      })
+      .eq('id', id)
+      .select('*')
+      .single();
+
+    if (updErr) throw new Error(updErr.message);
 
     return NextResponse.json({ success: true, sip: updated });
   } catch (err: any) {
@@ -64,17 +73,23 @@ export const DELETE = withAuth(async (request: NextRequest, { user }, routeParam
       return NextResponse.json({ success: false, error: 'SIP ID required' }, { status: 400 });
     }
 
-    const existing = await prisma.sipSchedule.findFirst({
-      where: { id, userId: user.id },
-    });
+    const { data: existing } = await supabase
+      .from('sip_schedules')
+      .select('id')
+      .eq('id', id)
+      .eq('userId', user.id)
+      .maybeSingle();
 
     if (!existing) {
       return NextResponse.json({ success: false, error: 'SIP not found' }, { status: 404 });
     }
 
-    await prisma.sipSchedule.delete({
-      where: { id },
-    });
+    const { error: delErr } = await supabase
+      .from('sip_schedules')
+      .delete()
+      .eq('id', id);
+
+    if (delErr) throw new Error(delErr.message);
 
     return NextResponse.json({ success: true, message: 'SIP schedule deleted' });
   } catch (err: any) {
@@ -101,9 +116,12 @@ export const POST = withAuth(async (request: NextRequest, { user }, routeParams)
       return NextResponse.json({ success: false, error: 'Invalid action' }, { status: 400 });
     }
 
-    const sip = await prisma.sipSchedule.findFirst({
-      where: { id, userId: user.id },
-    });
+    const { data: sip } = await supabase
+      .from('sip_schedules')
+      .select('*')
+      .eq('id', id)
+      .eq('userId', user.id)
+      .maybeSingle();
 
     if (!sip) {
       return NextResponse.json({ success: false, error: 'SIP not found' }, { status: 404 });
@@ -113,16 +131,21 @@ export const POST = withAuth(async (request: NextRequest, { user }, routeParams)
     const executionDate = body.executionDate ? new Date(body.executionDate) : new Date();
 
     // 1. Record installment execution
-    const execution = await prisma.sipExecution.create({
-      data: {
+    const { data: execution, error: execErr } = await supabase
+      .from('sip_executions')
+      .insert({
+        id: crypto.randomUUID(),
         sipScheduleId: sip.id,
-        executionDate,
+        executionDate: executionDate.toISOString(),
         amount: execAmount,
         navOrPrice: body.navOrPrice ? parseFloat(body.navOrPrice) : null,
         unitsAllocated: body.unitsAllocated ? parseFloat(body.unitsAllocated) : null,
         notes: body.notes?.trim() || 'Scheduled SIP installment executed',
-      },
-    });
+      })
+      .select('*')
+      .single();
+
+    if (execErr) throw new Error(execErr.message);
 
     // 2. Advance nextExecutionDate
     const nextDate = calculateNextSipDate({
@@ -132,14 +155,19 @@ export const POST = withAuth(async (request: NextRequest, { user }, routeParams)
       dayOfMonth: sip.dayOfMonth || undefined,
     });
 
-    const updatedSip = await prisma.sipSchedule.update({
-      where: { id: sip.id },
-      data: {
+    const { data: updatedSip, error: updErr } = await supabase
+      .from('sip_schedules')
+      .update({
         totalInvested: sip.totalInvested + execAmount,
         installmentsExecuted: sip.installmentsExecuted + 1,
-        nextExecutionDate: nextDate,
-      },
-    });
+        nextExecutionDate: nextDate.toISOString(),
+        updatedAt: new Date().toISOString(),
+      })
+      .eq('id', sip.id)
+      .select('*')
+      .single();
+
+    if (updErr) throw new Error(updErr.message);
 
     return NextResponse.json({
       success: true,

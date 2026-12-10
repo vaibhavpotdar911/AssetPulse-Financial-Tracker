@@ -13,6 +13,8 @@ import { InstitutionSelect } from '@/components/ui/institution-select';
 import { Select, SelectOption } from '@/components/ui/select';
 import { DatePicker } from '@/components/ui/date-picker';
 import { useCurrency } from '@/components/providers/currency-provider';
+import { useFolders } from '@/components/providers/folder-provider';
+import { toLocalYMD } from '@/lib/utils';
 
 interface DepositModalProps {
   isOpen: boolean;
@@ -42,7 +44,9 @@ const roundBankWhole = (val: number | string): number => {
 export function DepositModal({ isOpen, onClose, onSuccess, deposit }: DepositModalProps) {
   const isEdit = Boolean(deposit);
   const { symbol, formatAmount } = useCurrency();
+  const { folders, activeFolderId } = useFolders();
 
+  const [folderId, setFolderId] = useState<string>('uncategorized');
   const [bankName, setBankName] = useState('');
   const [accountNumber, setAccountNumber] = useState('');
   const [principal, setPrincipal] = useState<number | string>('');
@@ -66,17 +70,27 @@ export function DepositModal({ isOpen, onClose, onSuccess, deposit }: DepositMod
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
+  const folderOptions = useMemo<SelectOption[]>(() => [
+    { value: 'uncategorized', label: 'Uncategorized', description: 'No folder assigned' },
+    ...folders.map((f) => ({
+      value: f.id,
+      label: f.name,
+      description: f.description || undefined,
+    })),
+  ], [folders]);
+
   // Initialize or reset on open / deposit change
   useEffect(() => {
     if (deposit) {
+      setFolderId(deposit.folderId || 'uncategorized');
       setBankName(deposit.bankName || '');
       setAccountNumber(deposit.accountNumber || '');
       const p = deposit.principalAmount !== undefined ? roundBankWhole(deposit.principalAmount) : '';
       setPrincipal(p);
       setAnnualRate(deposit.annualRate !== undefined ? deposit.annualRate : '');
       setCompoundingFrequency(deposit.compoundingFrequency || 'AT_MATURITY');
-      const s = deposit.startDate ? new Date(deposit.startDate).toISOString().split('T')[0] : '';
-      const m = deposit.maturityDate ? new Date(deposit.maturityDate).toISOString().split('T')[0] : '';
+      const s = toLocalYMD(deposit.startDate);
+      const m = toLocalYMD(deposit.maturityDate);
       setStartDate(s);
       setMaturityDate(m);
       if (s && m) {
@@ -95,12 +109,13 @@ export function DepositModal({ isOpen, onClose, onSuccess, deposit }: DepositMod
       setCustomInterestEarned('');
       setCustomMaturityAmount('');
     } else {
+      setFolderId(activeFolderId || 'uncategorized');
       setBankName('');
       setAccountNumber('');
       setPrincipal('');
       setAnnualRate('');
       setCompoundingFrequency('AT_MATURITY');
-      const today = new Date().toISOString().split('T')[0];
+      const today = toLocalYMD(new Date());
       setStartDate(today);
       setTenureYears('');
       setTenureMonths('');
@@ -113,7 +128,7 @@ export function DepositModal({ isOpen, onClose, onSuccess, deposit }: DepositMod
       setCustomMaturityAmount('');
     }
     setError(null);
-  }, [deposit, isOpen]);
+  }, [deposit, isOpen, activeFolderId]);
 
   // Handle Tenure Change -> automatically updates maturityDate
   const handleTenureChange = (y: number | string, m: number | string, d: number | string) => {
@@ -316,6 +331,7 @@ export function DepositModal({ isOpen, onClose, onSuccess, deposit }: DepositMod
     setLoading(true);
     try {
       const payload = {
+        folderId: folderId === 'uncategorized' ? null : folderId,
         bankName,
         accountNumber,
         principalAmount: roundBankWhole(principal),
@@ -389,6 +405,18 @@ export function DepositModal({ isOpen, onClose, onSuccess, deposit }: DepositMod
         )}
 
         <form onSubmit={handleSubmit} className="space-y-5">
+          {/* Folder Assignment */}
+          <div>
+            <Select
+              label="Deposit Folder"
+              value={folderId}
+              onChange={setFolderId}
+              options={folderOptions}
+              searchable={folders.length > 5}
+              placeholder="Select folder"
+            />
+          </div>
+
           {/* Institution & Certificate Number */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>

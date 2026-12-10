@@ -16,6 +16,7 @@ import { verifySessionToken, SESSION_COOKIE_NAME } from '@/lib/auth';
 const PROTECTED_PAGE_PREFIXES = [
   '/dashboard',
   '/deposits',
+  '/sips',
   '/audit-logs',
   '/settings',
 ];
@@ -23,8 +24,12 @@ const PROTECTED_PAGE_PREFIXES = [
 // Protected API route prefixes requiring authentication
 const PROTECTED_API_PREFIXES = [
   '/api/deposits',
+  '/api/folders',
+  '/api/sips',
   '/api/audit-logs',
   '/api/notifications',
+  '/api/settings',
+  '/api/institutions',
 ];
 
 // Authentication UI routes (inaccessible once authenticated)

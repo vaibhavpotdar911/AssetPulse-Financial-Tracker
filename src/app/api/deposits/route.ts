@@ -1,5 +1,6 @@
+import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/db';
+import { supabase } from '@/lib/db';
 import { withAuth, stripTenantFields } from '@/lib/session';
 import { calculateFixedDeposit, parseDateUTC, CompoundingFrequency } from '@/lib/financial';
 import { recordAuditLog } from '@/lib/audit';
@@ -52,6 +53,7 @@ export const GET = withAuth(async (request: NextRequest, { user }) => {
     const statusParam = searchParams.get('status')?.trim().toUpperCase();
     const bankNameParam = searchParams.get('bankName')?.trim();
     const searchParam = searchParams.get('search')?.trim();
+    const folderIdParam = searchParams.get('folderId')?.trim();
     const sortBy = searchParams.get('sortBy') || 'createdAt';
     const sortOrder = (searchParams.get('sortOrder')?.toLowerCase() === 'asc' ? 'asc' : 'desc') as 'asc' | 'desc';
 
@@ -93,14 +95,42 @@ export const GET = withAuth(async (request: NextRequest, { user }) => {
       orderBy = { createdAt: sortOrder };
     }
 
-    const rawDeposits = await prisma.fixedDeposit.findMany({
-      where: whereClause,
-      orderBy,
+    const orderField = Object.keys(orderBy)[0] || 'maturityDate';
+    const orderAsc = orderBy[orderField] === 'asc';
+
+    let query = supabase
+      .from('fixed_deposits')
+      .select('*')
+      .eq('userId', user.id);
+
+    if (whereClause.status) {
+      query = query.eq('status', whereClause.status);
+    }
+    if (whereClause.bankName?.contains) {
+      query = query.ilike('bankName', `%${whereClause.bankName.contains}%`);
+    }
+    if (folderIdParam && folderIdParam.toUpperCase() !== 'ALL') {
+      if (folderIdParam.toLowerCase() === 'uncategorized' || folderIdParam.toLowerCase() === 'null') {
+        query = query.is('folderId', null);
+      } else {
+        query = query.eq('folderId', folderIdParam);
+      }
+    }
+
+    const tDbStart = Date.now();
+    const { data: rawDeposits, error: depErr } = await query.order(orderField, { ascending: orderAsc });
+    const dbMs = Date.now() - tDbStart;
+    if (depErr) throw new Error(depErr.message);
+
+    const enrichedDeposits = (rawDeposits || []).map(enrichDeposit);
+
+    return NextResponse.json(enrichedDeposits, {
+      status: 200,
+      headers: {
+        'Server-Timing': `db;dur=${dbMs}`,
+        'Cache-Control': 'no-store, no-cache, must-revalidate, private',
+      },
     });
-
-    const enrichedDeposits = rawDeposits.map(enrichDeposit);
-
-    return NextResponse.json(enrichedDeposits, { status: 200 });
   } catch (error: any) {
     console.error('[API /api/deposits GET] Internal Error:', error);
     return NextResponse.json(
@@ -139,6 +169,11 @@ export const POST = withAuth(async (request: NextRequest, { user }) => {
     const maturityDateRaw = body.maturityDate;
     const notes = body.notes ? String(body.notes).trim() : null;
     const isAutoRenew = Boolean(body.isAutoRenew);
+    const rawFolderId = body.folderId;
+    const folderId =
+      rawFolderId && String(rawFolderId).trim() !== '' && String(rawFolderId).trim().toLowerCase() !== 'uncategorized'
+        ? String(rawFolderId).trim()
+        : null;
 
     // Validation
     if (!bankName) {
@@ -198,40 +233,40 @@ export const POST = withAuth(async (request: NextRequest, { user }) => {
       currentDate: new Date(),
     });
 
-    // Create record in database
-    const deposit = await prisma.fixedDeposit.create({
-      data: {
-        userId: user.id,
-        bankName,
-        accountNumber,
-        principalAmount: principal,
-        annualRate,
-        compoundingFrequency,
-        startDate,
-        maturityDate,
-        maturityAmount: metrics.maturityAmount,
-        totalInterestEarned: metrics.totalInterestEarned,
-        status: metrics.isMatured ? 'MATURED' : 'ACTIVE',
-        isAutoRenew,
-        notes,
-      },
-    });
+    // Create FD + CREATED audit log in a single atomic Postgres transaction
+    const { data: deposit, error: createErr } = await supabase.rpc(
+      'create_fixed_deposit_with_audit',
+      {
+        p_id: crypto.randomUUID(),
+        p_user_id: user.id,
+        p_folder_id: folderId,
+        p_bank_name: bankName,
+        p_account_number: accountNumber,
+        p_principal: principal,
+        p_annual_rate: annualRate,
+        p_compounding_frequency: compoundingFrequency,
+        p_start_date: startDate.toISOString(),
+        p_maturity_date: maturityDate.toISOString(),
+        p_maturity_amount: metrics.maturityAmount,
+        p_total_interest: metrics.totalInterestEarned,
+        p_status: metrics.isMatured ? 'MATURED' : 'ACTIVE',
+        p_is_auto_renew: isAutoRenew,
+        p_notes: notes,
+        p_audit_id: crypto.randomUUID(),
+        p_audit_notes: notes || 'Initial creation of fixed deposit.',
+      }
+    );
 
-    // Trigger CREATED audit log
-    await recordAuditLog({
-      userId: user.id,
-      depositId: deposit.id,
-      action: 'CREATED',
-      bankName: deposit.bankName,
-      accountNumber: deposit.accountNumber,
-      principalAmount: deposit.principalAmount,
-      snapshotData: {
-        action: 'CREATED',
-        timestamp: new Date().toISOString(),
-        newState: deposit,
-      },
-      notes: notes || 'Initial creation of fixed deposit.',
-    });
+    if (createErr) {
+      if (createErr.message?.includes('Selected folder does not exist')) {
+        return NextResponse.json({ error: 'Selected folder does not exist.' }, { status: 400 });
+      }
+      throw new Error(createErr.message || 'Failed to create deposit');
+    }
+
+    if (!deposit) {
+      throw new Error('Failed to create deposit');
+    }
 
     const enriched = enrichDeposit(deposit);
     return NextResponse.json(enriched, { status: 201 });

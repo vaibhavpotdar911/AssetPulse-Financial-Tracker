@@ -51,10 +51,13 @@ export const SESSION_COOKIE_OPTIONS = {
  * Enforces a fallback secret for local zero-config development.
  */
 export function getJwtSecretKey(): Uint8Array {
-  const secret =
-    process.env.JWT_SECRET ||
-    process.env.NEXTAUTH_SECRET ||
-    'assetpulse-super-secret-development-jwt-key-32chars';
+  const secret = process.env.JWT_SECRET || process.env.NEXTAUTH_SECRET;
+  if (!secret) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('JWT_SECRET or NEXTAUTH_SECRET must be set in production.');
+    }
+    return new TextEncoder().encode('assetpulse-super-secret-development-jwt-key-32chars');
+  }
   return new TextEncoder().encode(secret);
 }
 
@@ -150,6 +153,48 @@ export async function verifySessionToken(token: string): Promise<SessionUser | n
 // ============================================================================
 // 3. Session Cookie Management Helpers
 // ============================================================================
+
+/**
+ * Determines whether the session cookie should require HTTPS (`Secure`).
+ * Supports reverse proxies (x-forwarded-proto) and explicit COOKIE_SECURE override,
+ * so self-hosted HTTP instances work cleanly while HTTPS deployments enforce Secure cookies.
+ */
+export function shouldUseSecureCookie(req?: Request): boolean {
+  const override = process.env.COOKIE_SECURE?.trim().toLowerCase();
+  if (override === 'true') return true;
+  if (override === 'false') return false;
+
+  if (req) {
+    const forwardedProto = req.headers.get('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase();
+    if (forwardedProto === 'https') return true;
+    if (forwardedProto === 'http') return false;
+    if (req.url.toLowerCase().startsWith('https://')) return true;
+    return false;
+  }
+
+  return process.env.NODE_ENV === 'production';
+}
+
+export function getRequestSessionCookieOptions(req?: Request) {
+  return {
+    httpOnly: true,
+    sameSite: 'lax' as const,
+    path: '/',
+    maxAge: SESSION_MAX_AGE_SECONDS,
+    secure: shouldUseSecureCookie(req),
+  };
+}
+
+export function getRequestClearCookieOptions(req?: Request) {
+  return {
+    httpOnly: true,
+    sameSite: 'lax' as const,
+    path: '/',
+    maxAge: 0,
+    expires: new Date(0),
+    secure: shouldUseSecureCookie(req),
+  };
+}
 
 /**
  * Returns cookie options matching production security standards.

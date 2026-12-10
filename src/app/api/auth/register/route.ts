@@ -1,16 +1,40 @@
+import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/db';
+import { supabase, getDatabaseType, getSafeDatabaseHost } from '@/lib/db';
+import { checkRateLimit } from '@/lib/rate-limit';
 import {
   hashPassword,
   createSessionToken,
   SESSION_COOKIE_NAME,
-  SESSION_COOKIE_OPTIONS,
+  getRequestSessionCookieOptions,
 } from '@/lib/auth';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export async function POST(request: NextRequest) {
   try {
+    if (process.env.ALLOW_REGISTRATION === 'false') {
+      return NextResponse.json(
+        { error: 'Public registration is disabled on this server.' },
+        { status: 403 }
+      );
+    }
+
+    const clientIp =
+      request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+      request.headers.get('x-real-ip') ||
+      'unknown';
+    const rl = checkRateLimit(`register:${clientIp}`, 5, 15 * 60 * 1000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: 'Too many registration attempts. Please try again later.' },
+        { status: 429, headers: { 'Retry-After': String(rl.retryAfterSeconds) } }
+      );
+    }
+
     let body: any;
     try {
       body = await request.json();
@@ -43,9 +67,15 @@ export async function POST(request: NextRequest) {
     const normalizedName = typeof name === 'string' && name.trim() ? name.trim() : null;
 
     // 3. Check for existing user
-    const existingUser = await prisma.user.findUnique({
-      where: { email: normalizedEmail },
-    });
+    const { data: existingUser, error: lookupErr } = await supabase
+      .from('users')
+      .select('id')
+      .eq('email', normalizedEmail)
+      .maybeSingle();
+
+    if (lookupErr) {
+      throw new Error(lookupErr.message);
+    }
 
     if (existingUser) {
       return NextResponse.json(
@@ -57,20 +87,32 @@ export async function POST(request: NextRequest) {
     // 4. Hash password
     const hashedPassword = await hashPassword(password);
 
-    // 5. Create user in database (Prisma model field is `password`)
-    const newUser = await prisma.user.create({
-      data: {
+    // 5. Create user in database
+    const { data: newUser, error: createErr } = await supabase
+      .from('users')
+      .insert({
+        id: crypto.randomUUID(),
         email: normalizedEmail,
         password: hashedPassword,
         name: normalizedName,
-      },
-      select: {
-        id: true,
-        email: true,
-        name: true,
-        createdAt: true,
-      },
-    });
+      })
+      .select('id, email, name, createdAt')
+      .single();
+
+    if (createErr || !newUser) {
+      throw new Error(createErr?.message || 'Failed to create user');
+    }
+
+    // Best-effort initialize default per-user notification settings
+    try {
+      await supabase.from('user_settings').insert({
+        id: crypto.randomUUID(),
+        userId: newUser.id,
+        emailTo: newUser.email,
+      });
+    } catch {
+      // Lazy creation fallback in /api/settings/notifications handles this if skipped
+    }
 
     // 6. Generate session token
     const token = await createSessionToken({
@@ -97,11 +139,20 @@ export async function POST(request: NextRequest) {
     );
 
     // 8. Set session cookie
-    response.cookies.set(SESSION_COOKIE_NAME, token, SESSION_COOKIE_OPTIONS);
+    response.cookies.set(SESSION_COOKIE_NAME, token, getRequestSessionCookieOptions(request));
 
     return response;
   } catch (error: any) {
-    console.error('[API /api/auth/register] Internal Error:', error);
+    console.error('[API /api/auth/register] Internal Error:', {
+      name: error?.name,
+      code: error?.code,
+      clientVersion: error?.clientVersion,
+      message: error?.message,
+      hasDbUrl: Boolean(process.env.DATABASE_URL),
+      dbType: getDatabaseType(),
+      target: getSafeDatabaseHost(),
+    });
+
     return NextResponse.json(
       { error: 'An unexpected error occurred during registration.' },
       { status: 500 }

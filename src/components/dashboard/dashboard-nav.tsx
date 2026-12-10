@@ -6,6 +6,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { Logo } from '@/components/layout/logo';
 import { ThemeToggle } from '@/components/layout/theme-toggle';
 import { NotificationCenter } from '@/components/notifications/notification-center';
+import { useFolders } from '@/components/providers/folder-provider';
 import {
   LayoutDashboard,
   Shield,
@@ -20,15 +21,23 @@ import {
 export function DashboardNav() {
   const pathname = usePathname();
   const router = useRouter();
+  const { resetFolders } = useFolders();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const handleLogout = async () => {
+    resetFolders();
     try {
-      await fetch('/api/auth/logout', { method: 'POST' });
-      router.push('/login');
+      (window as any).google?.accounts?.id?.disableAutoSelect();
     } catch {
-      router.push('/login');
+      // Ignore if Google Identity script is not loaded
     }
+    try {
+      await fetch('/api/auth/logout', { method: 'POST', cache: 'no-store' });
+    } catch {
+      // Proceed to login even on transient network error
+    }
+    // Full page navigation wipes all in-memory React state and Next.js Router Cache
+    window.location.assign('/login');
   };
 
   const navItems = [

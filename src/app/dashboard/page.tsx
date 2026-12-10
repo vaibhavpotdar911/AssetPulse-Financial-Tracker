@@ -8,6 +8,8 @@ import { DispositionModal } from '@/components/deposits/disposition-modal';
 import { RenewModal } from '@/components/deposits/renew-modal';
 import { RenewSipModal } from '@/components/sips/renew-sip-modal';
 import { useCurrency } from '@/components/providers/currency-provider';
+import { useFolders } from '@/components/providers/folder-provider';
+import { FolderBar } from '@/components/folders/folder-bar';
 import {
   Wallet,
   TrendingUp,
@@ -28,6 +30,7 @@ import {
 
 export default function DashboardPage() {
   const { symbol, formatAmount } = useCurrency();
+  const { activeFolderId, activeFolder, loading: foldersLoading, refreshFolders } = useFolders();
   const [deposits, setDeposits] = useState<any[]>([]);
   const [sips, setSips] = useState<any[]>([]);
   const [totalMonthlySip, setTotalMonthlySip] = useState(0);
@@ -37,18 +40,9 @@ export default function DashboardPage() {
   const [renewingDeposit, setRenewingDeposit] = useState<any | null>(null);
   const [renewingSip, setRenewingSip] = useState<any | null>(null);
 
-  const fetchDashboardData = async () => {
+  const fetchSips = async () => {
     try {
-      setLoading(true);
-      const [depRes, sipRes] = await Promise.all([
-        fetch('/api/deposits?sortBy=maturityDate&sortOrder=asc'),
-        fetch('/api/sips'),
-      ]);
-
-      if (depRes.ok) {
-        const data = await depRes.json();
-        setDeposits(data);
-      }
+      const sipRes = await fetch('/api/sips', { cache: 'no-store' });
       if (sipRes.ok) {
         const sData = await sipRes.json();
         if (sData.success) {
@@ -58,14 +52,41 @@ export default function DashboardPage() {
       }
     } catch {
       // Offline fallback
+    }
+  };
+
+  const fetchDashboardData = async () => {
+    try {
+      setLoading(true);
+      const depRes = await fetch(
+        `/api/deposits?sortBy=maturityDate&sortOrder=asc&folderId=${encodeURIComponent(activeFolderId)}`,
+        { cache: 'no-store' }
+      );
+
+      if (depRes.ok) {
+        const data = await depRes.json();
+        setDeposits(data);
+      }
+    } catch {
+      // Offline fallback
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchDashboardData();
+    fetchSips();
   }, []);
+
+  useEffect(() => {
+    if (!foldersLoading) {
+      fetchDashboardData();
+    }
+  }, [activeFolderId, foldersLoading]);
+
+  const handleDepositMutationSuccess = async () => {
+    await Promise.all([fetchDashboardData(), refreshFolders(), fetchSips()]);
+  };
 
   // Overview metrics calculations
   const activeDeposits = deposits.filter((d) => ['ACTIVE', 'MATURED'].includes(d.status));
@@ -112,10 +133,12 @@ export default function DashboardPage() {
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-950 dark:text-white">
-              Portfolio Overview
+              {activeFolder ? `${activeFolder.name} — Portfolio Overview` : 'Uncategorized — Portfolio Overview'}
             </h1>
             <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-              Real-time fixed deposit accruals, performance metrics, and maturity horizon.
+              {activeFolder?.description
+                ? `${activeFolder.description} · Isolated folder totals & maturity horizon.`
+                : 'Real-time fixed deposit accruals, performance metrics, and maturity horizon for the open folder.'}
             </p>
           </div>
 
@@ -143,6 +166,8 @@ export default function DashboardPage() {
             </Link>
           </div>
         </div>
+
+        <FolderBar />
 
         {/* Matured Unrenewed Contracts Reminder & Action Alert */}
         {totalUnrenewedMaturedCount > 0 && (
@@ -625,13 +650,13 @@ export default function DashboardPage() {
       <DepositModal
         isOpen={isCreateOpen}
         onClose={() => setIsCreateOpen(false)}
-        onSuccess={fetchDashboardData}
+        onSuccess={handleDepositMutationSuccess}
       />
 
       <DispositionModal
         isOpen={Boolean(selectedDepositForClose)}
         onClose={() => setSelectedDepositForClose(null)}
-        onSuccess={fetchDashboardData}
+        onSuccess={handleDepositMutationSuccess}
         deposit={selectedDepositForClose}
         onRenew={(dep) => setRenewingDeposit(dep)}
       />
@@ -639,7 +664,7 @@ export default function DashboardPage() {
       <RenewModal
         isOpen={Boolean(renewingDeposit)}
         onClose={() => setRenewingDeposit(null)}
-        onSuccess={fetchDashboardData}
+        onSuccess={handleDepositMutationSuccess}
         deposit={renewingDeposit}
       />
 

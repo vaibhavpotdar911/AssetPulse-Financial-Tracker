@@ -1,5 +1,6 @@
+import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/db';
+import { supabase } from '@/lib/db';
 import { withAuth, stripTenantFields } from '@/lib/session';
 import { calculateFixedDeposit, parseDateUTC, roundCurrency, CompoundingFrequency } from '@/lib/financial';
 import { recordAuditLog } from '@/lib/audit';
@@ -66,12 +67,7 @@ export const POST = withAuth(async (request: NextRequest, { user }, routeParams)
     }
 
     // 1. Multi-tenant ownership check
-    const existing = await prisma.fixedDeposit.findFirst({
-      where: {
-        id,
-        userId: user.id,
-      },
-    });
+    const { data: existing } = await supabase.from('fixed_deposits').select('*').eq('id', id).eq('userId', user.id).maybeSingle();
 
     if (!existing) {
       return NextResponse.json({ error: 'Deposit not found' }, { status: 404 });
@@ -186,92 +182,54 @@ export const POST = withAuth(async (request: NextRequest, { user }, routeParams)
     const destinationAccount = `Renewed Certificate #${existing.accountNumber}`;
     const renewalNotes = customNotes || `Renewed from prior certificate #${existing.accountNumber} with ${annualRate}% interest rate.`;
 
-    // Execute atomic rollover transaction
-    const result = await prisma.$transaction(async (tx) => {
-      // 1. Close the previous deposit if not already CLOSED or LIQUIDATED
-      let updatedOldDeposit = existing;
-      if (existing.status !== 'CLOSED' && existing.status !== 'LIQUIDATED') {
-        updatedOldDeposit = await tx.fixedDeposit.update({
-          where: { id: existing.id },
-          data: {
-            status: 'CLOSED',
-          },
-        });
-
-        // Immutable Audit Log for previous deposit closure
-        await recordAuditLog({
-          userId: user.id,
-          depositId: existing.id,
-          action: 'CLOSED',
-          bankName: existing.bankName,
-          accountNumber: existing.accountNumber,
-          principalAmount: existing.principalAmount,
-          realizedInterest: roundCurrency(realizedInterest),
-          penaltyAmount: 0,
-          dispositionType: 'MATURED_REINVESTED',
-          destinationAccount,
-          notes: `Rolled over into renewed certificate #${existing.accountNumber} with principal ${principal}.`,
-          snapshotData: {
-            action: 'CLOSED',
-            dispositionType: 'MATURED_REINVESTED',
-            destinationAccount,
-            realizedInterest: roundCurrency(realizedInterest),
-            rolloverOption,
-            previousState: existing,
-            newState: updatedOldDeposit,
-            notes: 'Matured and reinvested into same account number.',
-          },
-          tx,
-        });
-      }
-
-      // 2. Create the newly renewed certificate with the IDENTICAL account number
-      const renewedDeposit = await tx.fixedDeposit.create({
-        data: {
-          userId: user.id,
-          bankName: existing.bankName,
-          accountNumber: existing.accountNumber, // Preserved identically
-          principalAmount: Math.round(principal),
-          annualRate,
-          compoundingFrequency,
-          startDate,
-          maturityDate,
-          maturityAmount: Math.round(newMetrics.maturityAmount),
-          totalInterestEarned: Math.round(newMetrics.totalInterestEarned),
-          status: newMetrics.isMatured ? 'MATURED' : 'ACTIVE',
-          isAutoRenew,
-          notes: renewalNotes,
-        },
-      });
-
-      // 3. Immutable Audit Log for the newly created renewed certificate
-      await recordAuditLog({
-        userId: user.id,
-        depositId: renewedDeposit.id,
-        action: 'CREATED',
-        bankName: renewedDeposit.bankName,
-        accountNumber: renewedDeposit.accountNumber,
-        principalAmount: renewedDeposit.principalAmount,
-        notes: `Certificate renewed with same account #${renewedDeposit.accountNumber}. Prior contract ID: ${existing.id}.`,
-        snapshotData: {
-          action: 'CREATED',
-          renewal: true,
-          priorDepositId: existing.id,
-          priorDepositMaturity: existing.maturityDate,
-          rolloverOption,
-          previousState: existing,
-          newState: renewedDeposit,
-        },
-        tx,
-      });
-
-      return {
-        oldDeposit: updatedOldDeposit,
-        renewedDeposit,
-      };
+    const newDepositId = crypto.randomUUID();
+    const { data: rpcResult, error: rpcErr } = await supabase.rpc("renew_fixed_deposit", {
+      p_old_id: existing.id,
+      p_user_id: user.id,
+      p_new_id: newDepositId,
+      p_bank_name: existing.bankName,
+      p_account_number: existing.accountNumber,
+      p_principal: Math.round(principal),
+      p_annual_rate: annualRate,
+      p_compounding_frequency: compoundingFrequency,
+      p_start_date: startDate.toISOString(),
+      p_maturity_date: maturityDate.toISOString(),
+      p_maturity_amount: Math.round(newMetrics.maturityAmount),
+      p_total_interest: Math.round(newMetrics.totalInterestEarned),
+      p_new_status: newMetrics.isMatured ? "MATURED" : "ACTIVE",
+      p_is_auto_renew: isAutoRenew,
+      p_notes: renewalNotes,
+      p_close_audit_id: crypto.randomUUID(),
+      p_realized_interest: roundCurrency(realizedInterest),
+      p_destination_account: destinationAccount,
+      p_close_notes: `Rolled over into renewed certificate #${existing.accountNumber} with principal ${principal}.`,
+      p_close_snapshot: JSON.stringify({
+        action: "CLOSED",
+        dispositionType: "MATURED_REINVESTED",
+        destinationAccount,
+        realizedInterest: roundCurrency(realizedInterest),
+        rolloverOption,
+        previousState: existing,
+        notes: "Matured and reinvested into same account number.",
+      }),
+      p_create_audit_id: crypto.randomUUID(),
+      p_create_notes: `Certificate renewed with same account #${existing.accountNumber}. Prior contract ID: ${existing.id}.`,
+      p_create_snapshot: JSON.stringify({
+        action: "CREATED",
+        renewal: true,
+        priorDepositId: existing.id,
+        priorDepositMaturity: existing.maturityDate,
+        rolloverOption,
+        previousState: existing,
+      }),
     });
 
-    const enrichedRenewed = enrichDeposit(result.renewedDeposit);
+    if (rpcErr || !rpcResult) {
+      throw new Error(rpcErr?.message || "Failed to renew deposit atomically");
+    }
+
+    const result = rpcResult as { oldDeposit: any; newDeposit: any };
+    const enrichedRenewed = enrichDeposit(result.newDeposit);
 
     return NextResponse.json(
       {

@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/db';
-import { getSessionFromRequest, SESSION_COOKIE_NAME } from '@/lib/auth';
+import { supabase, getDatabaseType, getSafeDatabaseHost } from '@/lib/db';
+import { getSessionFromRequest, SESSION_COOKIE_NAME, getRequestClearCookieOptions } from '@/lib/auth';
 
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest) {
@@ -16,15 +17,15 @@ export async function GET(request: NextRequest) {
     }
 
     // Verify user record exists in database
-    const user = await prisma.user.findUnique({
-      where: { id: sessionUser.id },
-      select: {
-        id: true,
-        email: true,
-        name: true,
-        createdAt: true,
-      },
-    });
+    const { data: user, error: lookupErr } = await supabase
+      .from('users')
+      .select('id, email, name, createdAt')
+      .eq('id', sessionUser.id)
+      .maybeSingle();
+
+    if (lookupErr) {
+      throw new Error(lookupErr.message);
+    }
 
     if (!user) {
       // Clear invalid/stale session cookie if user was deleted
@@ -32,14 +33,7 @@ export async function GET(request: NextRequest) {
         { error: 'User account no longer exists.' },
         { status: 401 }
       );
-      response.cookies.set(SESSION_COOKIE_NAME, '', {
-        httpOnly: true,
-        sameSite: 'lax',
-        path: '/',
-        maxAge: 0,
-        expires: new Date(0),
-        secure: process.env.NODE_ENV === 'production',
-      });
+      response.cookies.set(SESSION_COOKIE_NAME, '', getRequestClearCookieOptions(request));
       return response;
     }
 
@@ -59,7 +53,16 @@ export async function GET(request: NextRequest) {
       { status: 200 }
     );
   } catch (error: any) {
-    console.error('[API /api/auth/me] Internal Error:', error);
+    console.error('[API /api/auth/me] Internal Error:', {
+      name: error?.name,
+      code: error?.code,
+      clientVersion: error?.clientVersion,
+      message: error?.message,
+      hasDbUrl: Boolean(process.env.DATABASE_URL),
+      dbType: getDatabaseType(),
+      target: getSafeDatabaseHost(),
+    });
+
     return NextResponse.json(
       { error: 'An unexpected error occurred while fetching user profile.' },
       { status: 500 }

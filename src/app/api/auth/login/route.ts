@@ -1,17 +1,33 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/db';
+import { supabase, getDatabaseType, getSafeDatabaseHost } from '@/lib/db';
+import { checkRateLimit } from '@/lib/rate-limit';
 import {
   verifyPassword,
   createSessionToken,
   SESSION_COOKIE_NAME,
-  SESSION_COOKIE_OPTIONS,
+  getRequestSessionCookieOptions,
 } from '@/lib/auth';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
 // Standard 10-round bcrypt hash used for constant-time dummy verification on invalid emails
 const DUMMY_BCRYPT_HASH = '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy';
 
 export async function POST(request: NextRequest) {
   try {
+    const clientIp =
+      request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+      request.headers.get('x-real-ip') ||
+      'unknown';
+    const rl = checkRateLimit(`login:${clientIp}`, 10, 15 * 60 * 1000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: 'Too many login attempts. Please try again later.' },
+        { status: 429, headers: { 'Retry-After': String(rl.retryAfterSeconds) } }
+      );
+    }
+
     let body: any;
     try {
       body = await request.json();
@@ -34,19 +50,31 @@ export async function POST(request: NextRequest) {
     const normalizedEmail = email.trim().toLowerCase();
 
     // 1. Find user by email
-    const user = await prisma.user.findUnique({
-      where: { email: normalizedEmail },
-    });
+    const { data: user, error: lookupErr } = await supabase
+      .from('users')
+      .select('*')
+      .eq('email', normalizedEmail)
+      .maybeSingle();
+
+    if (lookupErr) {
+      throw new Error(lookupErr.message);
+    }
 
     // 2. Constant-time password verification to prevent timing-based user enumeration
     let isPasswordValid = false;
-    if (user) {
+    if (user && user.password) {
       isPasswordValid = await verifyPassword(password, user.password);
     } else {
       await verifyPassword(password, DUMMY_BCRYPT_HASH);
     }
 
     if (!user || !isPasswordValid) {
+      if (user && !user.password) {
+        return NextResponse.json(
+          { error: 'This account uses Google Sign-In. Please continue with Google.' },
+          { status: 401 }
+        );
+      }
       return NextResponse.json(
         { error: 'Invalid email or password.' },
         { status: 401 }
@@ -77,11 +105,20 @@ export async function POST(request: NextRequest) {
       { status: 200 }
     );
 
-    response.cookies.set(SESSION_COOKIE_NAME, token, SESSION_COOKIE_OPTIONS);
+    response.cookies.set(SESSION_COOKIE_NAME, token, getRequestSessionCookieOptions(request));
 
     return response;
   } catch (error: any) {
-    console.error('[API /api/auth/login] Internal Error:', error);
+    console.error('[API /api/auth/login] Internal Error:', {
+      name: error?.name,
+      code: error?.code,
+      clientVersion: error?.clientVersion,
+      message: error?.message,
+      hasDbUrl: Boolean(process.env.DATABASE_URL),
+      dbType: getDatabaseType(),
+      target: getSafeDatabaseHost(),
+    });
+
     return NextResponse.json(
       { error: 'An unexpected error occurred during login.' },
       { status: 500 }

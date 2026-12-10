@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma } from '@/lib/db';
+import { supabase } from '@/lib/db';
 import { withAuth, stripTenantFields } from '@/lib/session';
 import { calculateFixedDeposit, parseDateUTC, CompoundingFrequency } from '@/lib/financial';
 import { recordAuditLog } from '@/lib/audit';
@@ -60,12 +60,12 @@ export const GET = withAuth(async (request: NextRequest, { user }, routeParams) 
       return NextResponse.json({ error: 'Deposit not found' }, { status: 404 });
     }
 
-    const deposit = await prisma.fixedDeposit.findFirst({
-      where: {
-        id,
-        userId: user.id,
-      },
-    });
+    const { data: deposit } = await supabase
+      .from('fixed_deposits')
+      .select('*')
+      .eq('id', id)
+      .eq('userId', user.id)
+      .maybeSingle();
 
     if (!deposit) {
       return NextResponse.json({ error: 'Deposit not found' }, { status: 404 });
@@ -89,12 +89,12 @@ export const PUT = withAuth(async (request: NextRequest, { user }, routeParams) 
       return NextResponse.json({ error: 'Deposit not found' }, { status: 404 });
     }
 
-    const existing = await prisma.fixedDeposit.findFirst({
-      where: {
-        id,
-        userId: user.id,
-      },
-    });
+    const { data: existing } = await supabase
+      .from('fixed_deposits')
+      .select('*')
+      .eq('id', id)
+      .eq('userId', user.id)
+      .maybeSingle();
 
     if (!existing) {
       return NextResponse.json({ error: 'Deposit not found' }, { status: 404 });
@@ -146,6 +146,27 @@ export const PUT = withAuth(async (request: NextRequest, { user }, routeParams) 
 
     const isAutoRenew = body.isAutoRenew !== undefined ? Boolean(body.isAutoRenew) : existing.isAutoRenew;
     const notes = body.notes !== undefined ? (body.notes ? String(body.notes).trim() : null) : existing.notes;
+    let folderId: string | null = existing.folderId ?? null;
+    if (body.folderId !== undefined) {
+      const rawFolderId = body.folderId;
+      folderId =
+        rawFolderId && String(rawFolderId).trim() !== '' && String(rawFolderId).trim().toLowerCase() !== 'uncategorized'
+          ? String(rawFolderId).trim()
+          : null;
+
+      if (folderId) {
+        const { data: folderExists } = await supabase
+          .from('deposit_folders')
+          .select('id')
+          .eq('id', folderId)
+          .eq('userId', user.id)
+          .maybeSingle();
+
+        if (!folderExists) {
+          return NextResponse.json({ error: 'Selected folder does not exist.' }, { status: 400 });
+        }
+      }
+    }
 
     // Validate updated fields
     if (isNaN(principal) || principal <= 0) {
@@ -171,22 +192,30 @@ export const PUT = withAuth(async (request: NextRequest, { user }, routeParams) 
       currentDate: new Date(),
     });
 
-    const updated = await prisma.fixedDeposit.update({
-      where: { id: existing.id },
-      data: {
+    const { data: updated, error: updErr } = await supabase
+      .from('fixed_deposits')
+      .update({
+        folderId,
         bankName,
         accountNumber,
         principalAmount: principal,
         annualRate,
         compoundingFrequency,
-        startDate,
-        maturityDate,
+        startDate: startDate.toISOString(),
+        maturityDate: maturityDate.toISOString(),
         maturityAmount: metrics.maturityAmount,
         totalInterestEarned: metrics.totalInterestEarned,
         isAutoRenew,
         notes,
-      },
-    });
+        updatedAt: new Date().toISOString(),
+      })
+      .eq('id', existing.id)
+      .select('*')
+      .single();
+
+    if (updErr || !updated) {
+      throw new Error(updErr?.message || 'Failed to update deposit');
+    }
 
     // Trigger UPDATED audit log
     await recordAuditLog({
@@ -224,12 +253,12 @@ export const DELETE = withAuth(async (request: NextRequest, { user }, routeParam
       return NextResponse.json({ error: 'Deposit not found' }, { status: 404 });
     }
 
-    const existing = await prisma.fixedDeposit.findFirst({
-      where: {
-        id,
-        userId: user.id,
-      },
-    });
+    const { data: existing } = await supabase
+      .from('fixed_deposits')
+      .select('*')
+      .eq('id', id)
+      .eq('userId', user.id)
+      .maybeSingle();
 
     if (!existing) {
       return NextResponse.json({ error: 'Deposit not found' }, { status: 404 });
@@ -261,9 +290,14 @@ export const DELETE = withAuth(async (request: NextRequest, { user }, routeParam
       notes: body?.notes || 'Deposit deleted from portfolio.',
     });
 
-    await prisma.fixedDeposit.delete({
-      where: { id: existing.id },
-    });
+    const { error: delErr } = await supabase
+      .from('fixed_deposits')
+      .delete()
+      .eq('id', existing.id);
+
+    if (delErr) {
+      throw new Error(delErr.message);
+    }
 
     return NextResponse.json(
       { success: true, message: 'Deposit deleted successfully.' },

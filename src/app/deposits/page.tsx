@@ -6,8 +6,11 @@ import { DepositModal } from '@/components/deposits/deposit-modal';
 import { DispositionModal } from '@/components/deposits/disposition-modal';
 import { RenewModal } from '@/components/deposits/renew-modal';
 import { RollbackModal } from '@/components/deposits/rollback-modal';
+import { DepositFlowModal } from '@/components/deposits/deposit-flow-modal';
 import { Select } from '@/components/ui/select';
 import { useCurrency } from '@/components/providers/currency-provider';
+import { useFolders } from '@/components/providers/folder-provider';
+import { FolderBar } from '@/components/folders/folder-bar';
 import {
   Plus,
   Search,
@@ -23,11 +26,17 @@ import {
   RotateCcw,
   SlidersHorizontal,
   X,
+  FolderInput,
+  GitBranch,
 } from 'lucide-react';
 
 export default function DepositsPage() {
   const { symbol, formatAmount } = useCurrency();
+  const { activeFolderId, activeFolder, folders, loading: foldersLoading, refreshFolders } = useFolders();
   const [deposits, setDeposits] = useState<any[]>([]);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkTargetFolderId, setBulkTargetFolderId] = useState<string>('uncategorized');
+  const [bulkMoving, setBulkMoving] = useState(false);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [bankFilter, setBankFilter] = useState('ALL');
@@ -46,11 +55,14 @@ export default function DepositsPage() {
   const [closingDeposit, setClosingDeposit] = useState<any | null>(null);
   const [renewingDeposit, setRenewingDeposit] = useState<any | null>(null);
   const [rollbackDeposit, setRollbackDeposit] = useState<any | null>(null);
+  const [flowTarget, setFlowTarget] = useState<{ depositId: string; accountNumber: string; bankName: string } | null>(null);
 
   const fetchDeposits = async () => {
     try {
       setLoading(true);
-      const res = await fetch('/api/deposits');
+      const res = await fetch(`/api/deposits?folderId=${encodeURIComponent(activeFolderId)}`, {
+        cache: 'no-store',
+      });
       if (res.ok) {
         const data = await res.json();
         setDeposits(data);
@@ -63,8 +75,50 @@ export default function DepositsPage() {
   };
 
   useEffect(() => {
-    fetchDeposits();
-  }, []);
+    setSelectedIds([]);
+    if (!foldersLoading) {
+      fetchDeposits();
+    }
+  }, [activeFolderId, foldersLoading]);
+
+  const handleDepositMutationSuccess = async () => {
+    await Promise.all([fetchDeposits(), refreshFolders()]);
+  };
+
+  const toggleSelectAll = () => {
+    if (selectedIds.length === filteredDeposits.length && filteredDeposits.length > 0) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(filteredDeposits.map((d) => d.id));
+    }
+  };
+
+  const toggleSelectOne = (id: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const handleBulkMove = async () => {
+    if (selectedIds.length === 0) return;
+    setBulkMoving(true);
+    try {
+      const res = await fetch('/api/deposits/move-folder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          depositIds: selectedIds,
+          folderId: bulkTargetFolderId === 'uncategorized' ? null : bulkTargetFolderId,
+        }),
+      });
+      if (res.ok) {
+        setSelectedIds([]);
+        await handleDepositMutationSuccess();
+      }
+    } finally {
+      setBulkMoving(false);
+    }
+  };
 
   // Unique bank list for dropdown
   const uniqueBanks = useMemo(() => {
@@ -81,10 +135,9 @@ export default function DepositsPage() {
   ], [uniqueBanks]);
 
   const statusOptions = [
-    { value: 'ALL', label: 'All Statuses' },
+    { value: 'ALL', label: 'All Active & Matured' },
     { value: 'ACTIVE', label: 'Active Deposits' },
-    { value: 'CLOSED', label: 'Closed' },
-    { value: 'LIQUIDATED', label: 'Liquidated' },
+    { value: 'MATURED', label: 'Matured (Pending Renewal)' },
   ];
 
   const horizonOptions = [
@@ -169,6 +222,9 @@ export default function DepositsPage() {
   // Client-side filtering & sorting
   const filteredDeposits = useMemo(() => {
     return deposits.filter((d) => {
+      // Closed & Liquidated deposits are only accessible from the Audit Ledger
+      if (d.status === 'CLOSED' || d.status === 'LIQUIDATED') return false;
+
       // 1. Status Filter
       if (statusFilter !== 'ALL' && d.status !== statusFilter) return false;
 
@@ -266,10 +322,12 @@ export default function DepositsPage() {
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-950 dark:text-white">
-              Fixed Deposits Portfolio
+              {activeFolder ? `${activeFolder.name} — Fixed Deposits` : 'Uncategorized — Fixed Deposits'}
             </h1>
             <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-              Active certificates, real-time accruals, and maturity planning.
+              {activeFolder?.description
+                ? `${activeFolder.description} · Certificates, accruals, and maturity planning.`
+                : 'Active certificates, real-time accruals, and maturity planning for this folder.'}
             </p>
           </div>
 
@@ -284,6 +342,46 @@ export default function DepositsPage() {
             <span>Add Fixed Deposit</span>
           </button>
         </div>
+
+        <FolderBar />
+
+        {selectedIds.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 dark:bg-emerald-500/15">
+            <div className="flex items-center gap-2 text-xs font-semibold text-emerald-800 dark:text-emerald-200">
+              <FolderInput className="h-4 w-4" />
+              <span>{selectedIds.length} deposit{selectedIds.length > 1 ? 's' : ''} selected</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="min-w-[180px]">
+                <Select
+                  value={bulkTargetFolderId}
+                  onChange={setBulkTargetFolderId}
+                  options={[
+                    { value: 'uncategorized', label: 'Uncategorized' },
+                    ...folders.map((f) => ({ value: f.id, label: f.name })),
+                  ]}
+                  size="sm"
+                  placeholder="Destination folder"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={handleBulkMove}
+                disabled={bulkMoving}
+                className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-50"
+              >
+                {bulkMoving ? 'Moving...' : 'Move to Folder'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedIds([])}
+                className="px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slate-800"
+              >
+                Clear
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Filter & Search Bar with elevated z-30 */}
         <div className="relative z-30 p-4 sm:p-5 rounded-2xl brand-glass border border-slate-200/80 dark:border-slate-800/80 shadow-sm space-y-3.5">
@@ -592,6 +690,20 @@ export default function DepositsPage() {
                     {!isClosed ? (
                       <>
                         <button
+                          onClick={() =>
+                            setFlowTarget({
+                              depositId: fd.id,
+                              accountNumber: fd.accountNumber,
+                              bankName: fd.bankName,
+                            })
+                          }
+                          className="flex items-center gap-1 text-slate-600 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors"
+                          title="View multi-year lifecycle flow"
+                        >
+                          <GitBranch className="h-3.5 w-3.5" />
+                          <span>Flow</span>
+                        </button>
+                        <button
                           onClick={() => {
                             setEditingDeposit(fd);
                             setIsModalOpen(true);
@@ -651,6 +763,15 @@ export default function DepositsPage() {
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="bg-slate-100/50 dark:bg-slate-900/50 border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 font-semibold uppercase tracking-wider text-[10px]">
+                    <th className="py-3 pl-4 pr-2 w-8">
+                      <input
+                        type="checkbox"
+                        checked={filteredDeposits.length > 0 && selectedIds.length === filteredDeposits.length}
+                        onChange={toggleSelectAll}
+                        aria-label="Select all visible deposits"
+                        className="rounded border-slate-300 dark:border-slate-700 text-emerald-600 focus:ring-emerald-500"
+                      />
+                    </th>
                     <th className="py-3 px-4">Bank & Account</th>
                     <th className="py-3 px-4">Principal</th>
                     <th className="py-3 px-4">Rate & Compounding</th>
@@ -664,8 +785,18 @@ export default function DepositsPage() {
                 <tbody className="divide-y divide-slate-200/60 dark:divide-slate-800/60">
                   {filteredDeposits.map((fd) => {
                     const isClosed = ['CLOSED', 'LIQUIDATED'].includes(fd.status);
+                    const isSelected = selectedIds.includes(fd.id);
                     return (
-                      <tr key={fd.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/30 transition-colors">
+                      <tr key={fd.id} className={`hover:bg-slate-50/50 dark:hover:bg-slate-800/30 transition-colors ${isSelected ? 'bg-emerald-500/5' : ''}`}>
+                        <td className="py-3.5 pl-4 pr-2 w-8">
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => toggleSelectOne(fd.id)}
+                            aria-label={`Select ${fd.bankName} ${fd.accountNumber}`}
+                            className="rounded border-slate-300 dark:border-slate-700 text-emerald-600 focus:ring-emerald-500"
+                          />
+                        </td>
                         <td className="py-3.5 px-4">
                           <div className="flex items-center gap-3">
                             <div className="h-8 w-8 rounded-lg bg-emerald-500/10 text-brand-emerald-600 flex items-center justify-center font-bold text-xs shrink-0">
@@ -740,6 +871,20 @@ export default function DepositsPage() {
                           {!isClosed ? (
                             <div className="flex items-center justify-end gap-2">
                               <button
+                                onClick={() =>
+                                  setFlowTarget({
+                                    depositId: fd.id,
+                                    accountNumber: fd.accountNumber,
+                                    bankName: fd.bankName,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 px-2 py-1 rounded hover:bg-indigo-50 dark:hover:bg-indigo-950/30 transition-colors"
+                                title="View multi-year lifecycle flow"
+                              >
+                                <GitBranch className="h-3.5 w-3.5" />
+                                <span>Flow</span>
+                              </button>
+                              <button
                                 onClick={() => {
                                   setEditingDeposit(fd);
                                   setIsModalOpen(true);
@@ -801,14 +946,14 @@ export default function DepositsPage() {
           setIsModalOpen(false);
           setEditingDeposit(null);
         }}
-        onSuccess={fetchDeposits}
+        onSuccess={handleDepositMutationSuccess}
         deposit={editingDeposit}
       />
 
       <DispositionModal
         isOpen={Boolean(closingDeposit)}
         onClose={() => setClosingDeposit(null)}
-        onSuccess={fetchDeposits}
+        onSuccess={handleDepositMutationSuccess}
         deposit={closingDeposit}
         onRenew={(dep) => setRenewingDeposit(dep)}
       />
@@ -816,16 +961,24 @@ export default function DepositsPage() {
       <RenewModal
         isOpen={Boolean(renewingDeposit)}
         onClose={() => setRenewingDeposit(null)}
-        onSuccess={fetchDeposits}
+        onSuccess={handleDepositMutationSuccess}
         deposit={renewingDeposit}
       />
 
       <RollbackModal
         isOpen={Boolean(rollbackDeposit)}
         onClose={() => setRollbackDeposit(null)}
-        onSuccess={fetchDeposits}
+        onSuccess={handleDepositMutationSuccess}
         deposit={rollbackDeposit}
         onRenew={(dep) => setRenewingDeposit(dep)}
+      />
+
+      <DepositFlowModal
+        isOpen={Boolean(flowTarget)}
+        onClose={() => setFlowTarget(null)}
+        depositId={flowTarget?.depositId}
+        accountNumber={flowTarget?.accountNumber}
+        bankName={flowTarget?.bankName}
       />
     </div>
   );
