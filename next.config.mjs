@@ -6,9 +6,7 @@ const nextConfig = {
   images: {
     unoptimized: true, // Guarantees local image rendering without external image optimizer dependencies
   },
-  experimental: {
-    serverComponentsExternalPackages: ['bcryptjs'],
-  },
+  serverExternalPackages: ['bcryptjs'],
   async headers() {
     return [
       {
