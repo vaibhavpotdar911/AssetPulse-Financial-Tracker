@@ -4,6 +4,8 @@ import React, { useState, useEffect } from 'react';
 import { DashboardNav } from '@/components/dashboard/dashboard-nav';
 import { RenewSipModal } from '@/components/sips/renew-sip-modal';
 import { useCurrency } from '@/components/providers/currency-provider';
+import { DatePicker } from '@/components/ui/date-picker';
+import { formatDate } from '@/lib/utils';
 import {
   Coins,
   Plus,
@@ -276,12 +278,7 @@ export default function SipsPage() {
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
               {sips.map((sip) => {
-                const nextDate = new Date(sip.nextExecutionDate);
-                const nextDateStr = nextDate.toLocaleDateString('en-US', {
-                  month: 'short',
-                  day: 'numeric',
-                  year: 'numeric',
-                });
+                const nextDateStr = formatDate(sip.nextExecutionDate);
 
                 return (
                   <div
@@ -498,11 +495,9 @@ export default function SipsPage() {
                       className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-mono"
                     />
                   ) : (
-                    <input
-                      type="date"
+                    <DatePicker
                       value={formData.startDate}
-                      onChange={(e) => setFormData({ ...formData, startDate: e.target.value })}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white"
+                      onChange={(val) => setFormData({ ...formData, startDate: val })}
                     />
                   )}
                 </div>

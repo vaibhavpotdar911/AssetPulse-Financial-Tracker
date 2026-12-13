@@ -14,6 +14,7 @@ import {
   ArrowRight,
 } from 'lucide-react';
 import { useCurrency } from '@/components/providers/currency-provider';
+import { formatDate } from '@/lib/utils';
 
 interface RollbackModalProps {
   isOpen: boolean;
@@ -52,7 +53,7 @@ export function RollbackModal({
     return {
       isMatured,
       label: isMatured ? 'MATURED' : 'ACTIVE',
-      dateFormatted: matDate.toLocaleDateString(),
+      dateFormatted: formatDate(matDate),
     };
   }, [deposit]);
 
@@ -169,7 +170,7 @@ export function RollbackModal({
               <div>
                 <span className="text-[10px] text-slate-400 block uppercase">Maturity Date</span>
                 <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">
-                  {new Date(deposit.maturityDate).toLocaleDateString()}
+                  {formatDate(deposit.maturityDate)}
                 </span>
               </div>
             </div>

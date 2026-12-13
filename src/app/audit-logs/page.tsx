@@ -9,6 +9,7 @@ import { RenewModal } from '@/components/deposits/renew-modal';
 import { Select } from '@/components/ui/select';
 import { DatePicker } from '@/components/ui/date-picker';
 import { useCurrency } from '@/components/providers/currency-provider';
+import { formatDateTime } from '@/lib/utils';
 import {
   History,
   ShieldCheck,
@@ -299,7 +300,7 @@ export default function AuditLogsPage() {
                           }`}
                         >
                           <td className="py-3.5 px-4 font-mono text-[11px] text-slate-500">
-                            {new Date(log.createdAt).toLocaleString()}
+                            {formatDateTime(log.createdAt)}
                           </td>
 
                           <td className="py-3.5 px-4">
@@ -425,7 +426,7 @@ export default function AuditLogsPage() {
                                             {prev.action}
                                           </span>
                                           <span className="font-mono text-slate-400">
-                                            {new Date(prev.createdAt).toLocaleString()}
+                                            {formatDateTime(prev.createdAt)}
                                           </span>
                                           <span className="text-slate-300">
                                             Principal: {formatAmount(prev.principalAmount)}

@@ -19,6 +19,7 @@ import {
   ArrowRight,
 } from 'lucide-react';
 import { useCurrency } from '@/components/providers/currency-provider';
+import { formatDate, formatDateTime } from '@/lib/utils';
 import type { FlowNode } from '@/app/api/deposits/flow/route';
 
 interface DepositFlowModalProps {
@@ -291,7 +292,7 @@ export function DepositFlowModal({
                               </span>
                               <span className="text-[11px] font-mono text-slate-400 flex items-center gap-1">
                                 <Calendar className="h-3 w-3" />
-                                {new Date(node.date).toLocaleDateString()}
+                                {formatDate(node.date)}
                               </span>
                             </div>
 
@@ -338,7 +339,7 @@ export function DepositFlowModal({
                             {selectedNode.title}
                           </div>
                           <div className="text-[11px] text-slate-400 font-mono mt-0.5">
-                            {new Date(selectedNode.date).toLocaleString()}
+                            {formatDateTime(selectedNode.date)}
                           </div>
                         </div>
 
@@ -403,7 +404,7 @@ export function DepositFlowModal({
                               <div className="flex justify-between">
                                 <span className="text-slate-400">Start Date</span>
                                 <span className="font-mono text-slate-700 dark:text-slate-300">
-                                  {new Date(selectedNode.startDate).toLocaleDateString()}
+                                  {formatDate(selectedNode.startDate)}
                                 </span>
                               </div>
                             )}
@@ -411,7 +412,7 @@ export function DepositFlowModal({
                               <div className="flex justify-between">
                                 <span className="text-slate-400">Maturity Date</span>
                                 <span className="font-mono text-slate-700 dark:text-slate-300">
-                                  {new Date(selectedNode.maturityDate).toLocaleDateString()}
+                                  {formatDate(selectedNode.maturityDate)}
                                 </span>
                               </div>
                             )}

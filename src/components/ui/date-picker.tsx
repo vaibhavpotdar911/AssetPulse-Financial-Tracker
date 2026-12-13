@@ -35,21 +35,6 @@ const MONTH_NAMES = [
   'December',
 ];
 
-const SHORT_MONTH_NAMES = [
-  'Jan',
-  'Feb',
-  'Mar',
-  'Apr',
-  'May',
-  'Jun',
-  'Jul',
-  'Aug',
-  'Sep',
-  'Oct',
-  'Nov',
-  'Dec',
-];
-
 const DAYS_OF_WEEK = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
 
 function parseYMD(str: string): { year: number; month: number; day: number } | null {
@@ -66,7 +51,7 @@ function parseYMD(str: string): { year: number; month: number; day: number } | n
 function formatDisplayDate(dateStr: string): string {
   const parsed = parseYMD(dateStr);
   if (!parsed) return '';
-  return `${SHORT_MONTH_NAMES[parsed.month]} ${String(parsed.day).padStart(2, '0')}, ${parsed.year}`;
+  return `${String(parsed.day).padStart(2, '0')}/${String(parsed.month + 1).padStart(2, '0')}/${parsed.year}`;
 }
 
 function getTodayString(): string {
@@ -84,7 +69,7 @@ export function DatePicker({
   required = false,
   min,
   max,
-  placeholder = 'Select date...',
+  placeholder = 'dd/mm/yyyy',
   className = '',
   size = 'md',
 }: DatePickerProps) {

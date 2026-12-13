@@ -98,10 +98,10 @@ export function generateNotificationContent(
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
-  const formattedDate = new Date(deposit.maturityDate).toLocaleDateString('en-US', {
+  const formattedDate = new Date(deposit.maturityDate).toLocaleDateString('en-GB', {
+    day: '2-digit',
+    month: '2-digit',
     year: 'numeric',
-    month: 'short',
-    day: 'numeric',
     timeZone: 'UTC',
   });
 
@@ -301,10 +301,10 @@ export async function scanMaturityAlertsForUser(
           (classification.type === 'MATURING_14_DAYS' && userSettings.notify14Days) ||
           (classification.type === 'MATURING_30_DAYS' && userSettings.notify30Days);
 
-        const maturityDateStr = new Date(deposit.maturityDate).toLocaleDateString('en-US', {
+        const maturityDateStr = new Date(deposit.maturityDate).toLocaleDateString('en-GB', {
+          day: '2-digit',
+          month: '2-digit',
           year: 'numeric',
-          month: 'short',
-          day: 'numeric',
           timeZone: 'UTC',
         });
 

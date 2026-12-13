@@ -8,6 +8,7 @@ import { DispositionModal } from '@/components/deposits/disposition-modal';
 import { RenewModal } from '@/components/deposits/renew-modal';
 import { RenewSipModal } from '@/components/sips/renew-sip-modal';
 import { useCurrency } from '@/components/providers/currency-provider';
+import { formatDate } from '@/lib/utils';
 import { useFolders } from '@/components/providers/folder-provider';
 import { FolderBar } from '@/components/folders/folder-bar';
 import {
@@ -536,7 +537,7 @@ export default function DashboardPage() {
                         <td className="py-3.5 px-4 text-slate-600 dark:text-slate-300">
                           <div className="flex items-center gap-1.5">
                             <Calendar className="h-3.5 w-3.5 text-slate-400" />
-                            <span>{new Date(fd.maturityDate).toLocaleDateString()}</span>
+                            <span>{formatDate(fd.maturityDate)}</span>
                           </div>
                         </td>
 
@@ -629,7 +630,7 @@ export default function DashboardPage() {
                       {sip.name}
                     </span>
                     <span className="text-[11px] text-slate-400 block">
-                      Due: {new Date(sip.nextExecutionDate).toLocaleDateString()} • {sip.frequency.toLowerCase()}
+                      Due: {formatDate(sip.nextExecutionDate)} • {sip.frequency.toLowerCase()}
                     </span>
                   </div>
                   <div className="text-right shrink-0">

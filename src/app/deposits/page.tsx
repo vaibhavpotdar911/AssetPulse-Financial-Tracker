@@ -9,6 +9,7 @@ import { RollbackModal } from '@/components/deposits/rollback-modal';
 import { DepositFlowModal } from '@/components/deposits/deposit-flow-modal';
 import { Select } from '@/components/ui/select';
 import { useCurrency } from '@/components/providers/currency-provider';
+import { formatDate } from '@/lib/utils';
 import { useFolders } from '@/components/providers/folder-provider';
 import { FolderBar } from '@/components/folders/folder-bar';
 import {
@@ -837,7 +838,7 @@ export default function DepositsPage() {
                         <td className="py-3.5 px-4 text-slate-600 dark:text-slate-300">
                           <div className="flex items-center gap-1.5">
                             <Calendar className="h-3.5 w-3.5 text-slate-400" />
-                            <span>{new Date(fd.maturityDate).toLocaleDateString()}</span>
+                            <span>{formatDate(fd.maturityDate)}</span>
                           </div>
                         </td>
 

@@ -189,8 +189,8 @@ export const POST = withAuth(async (request: NextRequest, { user }) => {
       }
 
       // 2. Dispatch a sample consolidated multi-deposit test email
-      const todayLabel = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
-      const upcomingLabel = new Date(Date.now() + 5 * 86400000).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+      const todayLabel = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' });
+      const upcomingLabel = new Date(Date.now() + 5 * 86400000).toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' });
       const sendRes = await sendMaturityDigestEmail(
         {
           host,

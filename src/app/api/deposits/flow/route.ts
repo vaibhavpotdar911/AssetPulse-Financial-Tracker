@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/lib/db';
 import { withAuth } from '@/lib/session';
 import { calculateFixedDeposit, CompoundingFrequency } from '@/lib/financial';
+import { formatDate } from '@/lib/utils';
 
 export const dynamic = 'force-dynamic';
 
@@ -339,7 +340,7 @@ export const GET = withAuth(async (request: NextRequest, { user }) => {
           destinationAccount: null,
           rolloverOption: null,
           notes: isMatured
-            ? `Reached maturity on ${new Date(latestDeposit.maturityDate).toLocaleDateString()}`
+            ? `Reached maturity on ${formatDate(latestDeposit.maturityDate)}`
             : `${metrics.daysRemaining} days remaining (${metrics.progressPercentage.toFixed(1)}% complete)`,
           moneyFlowLabel: isMatured
             ? `Matured at ${metrics.maturityAmount.toLocaleString()}`
