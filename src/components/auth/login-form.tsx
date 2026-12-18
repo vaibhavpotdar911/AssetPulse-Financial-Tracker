@@ -15,6 +15,7 @@ import {
   Loader2,
   Sparkles,
   UserPlus,
+  CheckCircle2,
 } from 'lucide-react';
 
 interface LoginFormProps {
@@ -39,6 +40,7 @@ export function LoginForm({
   const searchParams = useSearchParams();
   const rawCallbackUrl = searchParams.get('callbackUrl');
   const callbackUrl = getSafeCallbackUrl(rawCallbackUrl);
+  const resetSuccess = searchParams.get('reset') === 'success';
 
   const registerHref =
     rawCallbackUrl && rawCallbackUrl.startsWith('/') && !rawCallbackUrl.startsWith('//')
@@ -101,6 +103,19 @@ export function LoginForm({
         </p>
       </div>
 
+      {/* Password Reset Confirmation Banner */}
+      {resetSuccess && !error && (
+        <div
+          role="status"
+          className="mt-5 flex items-start gap-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3.5 text-sm text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300"
+        >
+          <CheckCircle2 className="h-5 w-5 flex-shrink-0 text-emerald-600 dark:text-emerald-400 mt-0.5" />
+          <span className="leading-snug">
+            Your password has been reset successfully. Sign in with your new password.
+          </span>
+        </div>
+      )}
+
       {/* Error Banner */}
       {error && (
         <div
@@ -157,6 +172,12 @@ export function LoginForm({
             >
               Password
             </label>
+            <Link
+              href="/forgot-password"
+              className="text-xs font-semibold text-brand-emerald-600 hover:text-brand-emerald-500 dark:text-brand-emerald-400 transition-colors"
+            >
+              Forgot password?
+            </Link>
           </div>
           <div className="relative">
             <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-slate-400 dark:text-slate-500">

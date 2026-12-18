@@ -20,6 +20,14 @@ stringData:
   CRON_SECRET: "replace-with-a-very-secure-32-char-random-jwt-secret-key"
   # Optional: Google OAuth 2.0 Client ID to enable Google One Tap & Sign-In
   # GOOGLE_CLIENT_ID: "your-google-oauth-client-id.apps.googleusercontent.com"
+  # Optional: System SMTP / Resend credentials for password reset emails (falls back to user_settings SMTP)
+  # SMTP_HOST: "smtp.resend.com"
+  # SMTP_PORT: "465"
+  # SMTP_SECURE: "true"
+  # SMTP_USER: "resend"
+  # SMTP_PASSWORD: "your-smtp-password-or-resend-api-key"
+  # SMTP_FROM: "AssetPulse <noreply@yourdomain.com>"
+  # RESEND_API_KEY: "re_..."
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -32,6 +40,7 @@ data:
   DB_TYPE: "mysql"
   ENABLE_DEMO_LOGIN: "false"
   ALLOW_REGISTRATION: "true"
+  # APP_URL: "https://fintrack.yourdomain.com"
 ---
 apiVersion: apps/v1
 kind: Deployment

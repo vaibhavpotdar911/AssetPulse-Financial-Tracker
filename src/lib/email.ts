@@ -10,6 +10,7 @@
  */
 
 import nodemailer from 'nodemailer';
+import { decryptSecret } from '@/lib/crypto';
 
 export interface EmailServerConfig {
   provider?: string; // 'oci' | 'custom_smtp' | 'gmail' | 'brevo' | 'resend'
@@ -44,6 +45,13 @@ export interface MaturityDigestEmailPayload {
   deposits: MaturityEmailItem[];
   currencySymbol?: string;
   appUrl?: string;
+}
+
+export interface PasswordResetEmailPayload {
+  to: string;
+  recipientName?: string;
+  resetUrl: string;
+  expiresInMinutes?: number;
 }
 
 const EVENT_PRIORITY: Record<string, number> = {
@@ -563,4 +571,233 @@ export async function sendMaturityEmail(
       },
     ],
   });
+}
+
+/**
+ * Resolves system-wide SMTP / Resend email configuration from environment variables.
+ * Returns null when global email transport env vars are not configured.
+ */
+export function resolveSystemEmailConfig(): EmailServerConfig | null {
+  const resendApiKey = (process.env.RESEND_API_KEY || '').trim();
+  const envFrom = (process.env.SMTP_FROM || process.env.EMAIL_FROM || '').trim();
+
+  if (resendApiKey && envFrom) {
+    return {
+      provider: 'resend',
+      host: 'smtp.resend.com',
+      port: 465,
+      secure: true,
+      user: 'resend',
+      password: resendApiKey,
+      from: envFrom,
+    };
+  }
+
+  const host = (process.env.SMTP_HOST || '').trim();
+  const user = (process.env.SMTP_USER || '').trim();
+  const password = (process.env.SMTP_PASSWORD || '').trim();
+  const rawPort = (process.env.SMTP_PORT || '587').trim();
+  const parsedPort = Number.parseInt(rawPort, 10);
+  const port = Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 587;
+  const secureEnv = (process.env.SMTP_SECURE || '').trim().toLowerCase();
+  const secure = secureEnv === 'true' ? true : secureEnv === 'false' ? false : port === 465;
+  const from = envFrom || user;
+
+  if (host && user && password && from) {
+    return {
+      provider: (process.env.EMAIL_PROVIDER || 'custom_smtp').trim() || 'custom_smtp',
+      host,
+      port,
+      secure,
+      user,
+      password,
+      from,
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Builds an EmailServerConfig from a user_settings row (decrypting smtpPassword).
+ */
+export function buildEmailConfigFromUserSettings(settings: {
+  emailProvider?: string | null;
+  smtpHost?: string | null;
+  smtpPort?: number | null;
+  smtpSecure?: boolean | null;
+  smtpUser?: string | null;
+  smtpPassword?: string | null;
+  smtpFrom?: string | null;
+} | null | undefined): EmailServerConfig | null {
+  if (!settings) return null;
+
+  const isResend = settings.emailProvider === 'resend';
+  const host = isResend ? 'smtp.resend.com' : (settings.smtpHost || '').trim();
+  const port = isResend ? 465 : (settings.smtpPort || 587);
+  const secure = isResend ? true : Boolean(settings.smtpSecure ?? port === 465);
+  const user = isResend ? 'resend' : (settings.smtpUser || '').trim();
+  const password = (decryptSecret(settings.smtpPassword) || '').trim();
+  const from = (settings.smtpFrom || (!isResend ? user : '') || '').trim();
+
+  if (!host || !user || !password || !from) {
+    return null;
+  }
+
+  return {
+    provider: settings.emailProvider || 'custom_smtp',
+    host,
+    port,
+    secure,
+    user,
+    password,
+    from,
+  };
+}
+
+/**
+ * Generates an email-client-safe HTML + plain-text password reset email.
+ */
+export function generatePasswordResetEmailHtml(
+  payload: PasswordResetEmailPayload
+): { subject: string; html: string; text: string } {
+  const expiresInMinutes = payload.expiresInMinutes ?? 30;
+  const rawUrl = (payload.resetUrl || '').trim();
+  const safeResetUrl = /^https?:\/\//i.test(rawUrl) ? rawUrl : '';
+  const escapedResetUrl = escapeHtml(safeResetUrl);
+  const safeRecipientName = payload.recipientName ? escapeHtml(payload.recipientName) : '';
+  const subject = '[AssetPulse] Reset your password';
+
+  const html = `
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <meta name="supported-color-schemes" content="light dark">
+  <title>${escapeHtml(subject)}</title>
+  <style>
+    @media only screen and (max-width: 600px) {
+      .email-shell { width: 100% !important; }
+      .email-pad { padding: 14px !important; }
+      .email-header-pad { padding: 20px 18px !important; }
+      .email-body-pad { padding: 20px 18px !important; }
+    }
+    @media (prefers-color-scheme: dark) {
+      body, .email-bg { background-color: #020617 !important; }
+      .email-card { background-color: #0f172a !important; border-color: #1e293b !important; }
+      .email-subcard { background-color: #1e293b !important; border-color: #334155 !important; }
+      .email-text { color: #f8fafc !important; }
+      .email-subtext { color: #cbd5e1 !important; }
+      .email-footer { background-color: #020617 !important; border-color: #1e293b !important; color: #94a3b8 !important; }
+    }
+  </style>
+</head>
+<body class="email-bg" style="margin: 0; padding: 0; background-color: #f1f5f9; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #0f172a;">
+  <div style="display: none; max-height: 0; overflow: hidden; opacity: 0; mso-hide: all;">
+    Use this secure one-time link to reset your AssetPulse password (valid for ${expiresInMinutes} minutes).
+  </div>
+  <table role="presentation" cellpadding="0" cellspacing="0" width="100%" class="email-bg" style="width: 100%; border-collapse: collapse; background-color: #f1f5f9;">
+    <tr>
+      <td align="center" class="email-pad" style="padding: 28px 16px;">
+        <table role="presentation" cellpadding="0" cellspacing="0" width="560" class="email-shell email-card" style="width: 100%; max-width: 560px; border-collapse: separate; border-spacing: 0; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; overflow: hidden;">
+          <tr>
+            <td class="email-header-pad" style="background-color: #0f172a; padding: 24px 28px;">
+              <div style="font-size: 11px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; color: #34d399;">
+                AssetPulse Security
+              </div>
+              <div style="font-size: 20px; font-weight: 800; color: #ffffff; margin-top: 6px; line-height: 1.3;">
+                Reset Your Password
+              </div>
+            </td>
+          </tr>
+          <tr>
+            <td class="email-body-pad" style="padding: 26px 28px;">
+              <p class="email-text" style="margin: 0 0 12px 0; font-size: 14px; line-height: 1.6; color: #1e293b;">
+                Hello${safeRecipientName ? ` <strong>${safeRecipientName}</strong>` : ''},
+              </p>
+              <p class="email-subtext" style="margin: 0 0 20px 0; font-size: 14px; line-height: 1.6; color: #475569;">
+                We received a request to reset the password for your AssetPulse account. Click the button below to choose a new password. This link is valid for <strong>${expiresInMinutes} minutes</strong> and can only be used once.
+              </p>
+
+              <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin: 22px 0;">
+                <tr>
+                  <td align="center">
+                    <a href="${escapedResetUrl}" target="_blank" rel="noopener noreferrer" style="display: inline-block; background-color: #059669; color: #ffffff; text-decoration: none; font-size: 14px; font-weight: 700; padding: 13px 28px; border-radius: 10px;">
+                      Reset Password
+                    </a>
+                  </td>
+                </tr>
+              </table>
+
+              <table role="presentation" cellpadding="0" cellspacing="0" width="100%" class="email-subcard" style="margin: 20px 0; background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px;">
+                <tr>
+                  <td style="padding: 12px 14px;">
+                    <div class="email-subtext" style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px; color: #64748b; margin-bottom: 6px;">
+                      Or copy and paste this link into your browser
+                    </div>
+                    <div style="font-size: 12px; line-height: 1.5; word-break: break-all; color: #059669;">
+                      <a href="${escapedResetUrl}" style="color: #059669; text-decoration: underline;">${escapedResetUrl}</a>
+                    </div>
+                  </td>
+                </tr>
+              </table>
+
+              <p class="email-subtext" style="margin: 16px 0 0 0; font-size: 12px; line-height: 1.6; color: #64748b;">
+                If you didn&apos;t request a password reset, you can safely ignore this email—your current password will remain unchanged.
+              </p>
+            </td>
+          </tr>
+          <tr>
+            <td class="email-footer" style="background-color: #f8fafc; padding: 14px 20px; text-align: center; font-size: 11px; color: #94a3b8; border-top: 1px solid #e2e8f0;">
+              AssetPulse Financial Portfolio Tracker &bull; Automated Security Message
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`.trim();
+
+  const text = [
+    '[AssetPulse] Reset Your Password',
+    '',
+    `Hello${payload.recipientName ? ` ${payload.recipientName}` : ''},`,
+    '',
+    `We received a request to reset your AssetPulse password. Open the link below to set a new password (expires in ${expiresInMinutes} minutes, single-use):`,
+    '',
+    safeResetUrl,
+    '',
+    'If you did not request a password reset, you can safely ignore this email.',
+  ].join('\n');
+
+  return { subject, html, text };
+}
+
+/**
+ * Dispatches a password reset email using the configured SMTP / Resend transport.
+ */
+export async function sendPasswordResetEmail(
+  config: EmailServerConfig,
+  payload: PasswordResetEmailPayload
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const transporter = createEmailTransporter(config);
+    const { subject, html, text } = generatePasswordResetEmailHtml(payload);
+
+    await transporter.sendMail({
+      from: config.from,
+      to: payload.to,
+      subject,
+      text,
+      html,
+    });
+
+    return { success: true };
+  } catch (err: any) {
+    console.error('[AssetPulse Password Reset Email Error]:', err);
+    return { success: false, error: err?.message || 'Failed to dispatch password reset email' };
+  }
 }
